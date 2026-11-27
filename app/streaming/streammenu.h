@@ -36,6 +36,8 @@ public:
         SetVolume,
         ToggleFullscreen,
         ReleaseMouse,
+        ToggleSystemKeys,
+        CycleGpuProfile,
     };
 
     // Stream state shown in the header of the menu
@@ -50,6 +52,15 @@ public:
         double videoMbps;
         int rttMs;
         bool fullScreen;
+        bool systemKeysCaptured;
+
+        // State of the host PC, when it can be queried
+        bool pcAvailable;
+        bool pcValid;
+        QString pcProfile;
+        int gpuTemperatureC;
+        double gpuPowerW;
+        int gpuFanPercent;
     };
 
     struct StreamSettings
@@ -119,6 +130,8 @@ private:
         ItemQuitStream,
         ItemReleaseMouse,
         ItemFullscreen,
+        ItemSystemKeys,
+        ItemGpuProfile,
         ItemStreamSettings,
         ItemVolume,
         ItemStatsOverlay,
@@ -201,6 +214,8 @@ private:
     QString backKeyName() const;
     QString hintText() const;
     QString statusText() const;
+    QString pcStatusText() const;
+    QString profileName() const;
 
     Overlay::OverlayManager& m_OverlayManager;
     SDL_Window* m_Window;

@@ -391,6 +391,18 @@ void SdlInputHandler::updateKeyboardGrabState()
     m_KeyboardCaptureActive = shouldGrab;
 }
 
+bool SdlInputHandler::isSystemKeyCaptureEnabled()
+{
+    return m_CaptureSystemKeysMode != StreamingPreferences::CSK_OFF;
+}
+
+void SdlInputHandler::toggleSystemKeyCapture()
+{
+    m_CaptureSystemKeysMode = isSystemKeyCaptureEnabled() ?
+                StreamingPreferences::CSK_OFF : StreamingPreferences::CSK_ALWAYS;
+    updateKeyboardGrabState();
+}
+
 bool SdlInputHandler::isSystemKeyCaptureActive()
 {
     if (m_CaptureSystemKeysMode == StreamingPreferences::CSK_OFF) {

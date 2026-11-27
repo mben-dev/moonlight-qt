@@ -151,6 +151,11 @@ public:
 
     bool isSystemKeyCaptureActive();
 
+    // Whether system keys go to the host when the stream has the keyboard
+    bool isSystemKeyCaptureEnabled();
+
+    void toggleSystemKeyCapture();
+
     void setCaptureActive(bool active);
 
     bool isMouseInVideoRegion(int mouseX, int mouseY, int windowWidth = -1, int windowHeight = -1);

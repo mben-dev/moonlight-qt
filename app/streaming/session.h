@@ -11,6 +11,7 @@
 #include "audio/renderers/renderer.h"
 #include "video/overlaymanager.h"
 #include "streammenu.h"
+#include "pccontrol.h"
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -310,6 +311,7 @@ private:
     Overlay::OverlayManager m_OverlayManager;
 
     StreamMenu m_StreamMenu;
+    PcControl m_PcControl;
     Uint32 m_StreamMenuStatsTicks;
 
     // Written by the decoder thread, in tenths of FPS, kbps and milliseconds

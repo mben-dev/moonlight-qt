@@ -1803,6 +1803,9 @@ void Session::openStreamMenu(bool fromGamepad)
                       m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug),
                       fromGamepad, m_Preferences->swapFaceButtons, m_AppliedRows,
                       SDL_AtomicGet(&m_AudioVolume));
+    m_PcControl.start(m_Computer->activeAddress.address());
+    m_PcControl.setPolling(true);
+
     m_StreamMenu.setLiveStats(getLiveStats());
     m_StreamMenuStatsTicks = SDL_GetTicks();
 }
@@ -1826,12 +1829,22 @@ StreamMenu::LiveStats Session::getLiveStats()
     stats.videoMbps = SDL_AtomicGet(&m_LiveVideoKbps) / 1000.0;
     stats.rttMs = SDL_AtomicGet(&m_LiveRttMs);
     stats.fullScreen = (SDL_GetWindowFlags(m_Window) & m_FullScreenFlag) != 0;
+    stats.systemKeysCaptured = m_InputHandler->isSystemKeyCaptureEnabled();
+
+    PcControl::Status pc = m_PcControl.getStatus();
+    stats.pcAvailable = m_PcControl.isAvailable();
+    stats.pcValid = pc.valid;
+    stats.pcProfile = pc.profile;
+    stats.gpuTemperatureC = pc.gpuTemperatureC;
+    stats.gpuPowerW = pc.gpuPowerW;
+    stats.gpuFanPercent = pc.gpuFanPercent;
     return stats;
 }
 
 void Session::closeStreamMenu()
 {
     m_StreamMenu.close();
+    m_PcControl.setPolling(false);
 
     if (m_StreamMenuRestoreCapture) {
         m_InputHandler->setCaptureActive(true);
@@ -1897,6 +1910,17 @@ bool Session::handleStreamMenuEvent(const SDL_Event& event)
     case StreamMenu::Action::ToggleFullscreen:
         // Same as Ctrl+Alt+Shift+X, but the menu stays open
         toggleFullscreen();
+        m_StreamMenu.setLiveStats(getLiveStats());
+        return consumed;
+
+    case StreamMenu::Action::ToggleSystemKeys:
+        // Same as Ctrl+Alt+Shift+K, but the menu stays open
+        m_InputHandler->toggleSystemKeyCapture();
+        m_StreamMenu.setLiveStats(getLiveStats());
+        return consumed;
+
+    case StreamMenu::Action::CycleGpuProfile:
+        m_PcControl.cycleProfile();
         m_StreamMenu.setLiveStats(getLiveStats());
         return consumed;
 

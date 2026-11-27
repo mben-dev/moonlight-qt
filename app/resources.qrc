@@ -16,6 +16,8 @@
         <file>res/volume_up.svg</file>
         <file>res/fullscreen.svg</file>
         <file>res/mouse.svg</file>
+        <file>res/keyboard.svg</file>
+        <file>res/thermostat.svg</file>
         <file>res/arrow_left.svg</file>
         <file>res/question_mark.svg</file>
         <file>res/moonlight.svg</file>

@@ -450,6 +450,12 @@ StreamMenu::Action StreamMenu::activateItem(MenuItem item)
     case ItemFullscreen:
         return Action::ToggleFullscreen;
 
+    case ItemSystemKeys:
+        return Action::ToggleSystemKeys;
+
+    case ItemGpuProfile:
+        return m_LiveStats.pcAvailable ? Action::CycleGpuProfile : Action::None;
+
     case ItemStreamSettings:
         m_SettingsOpen = !m_SettingsOpen;
         m_SettingsRow = RowResolution;
@@ -966,12 +972,12 @@ StreamMenu::Layout StreamMenu::computeLayout(double s, bool settingsOpen, bool v
 
     const int padding = qRound(12 * s);
     const int gap = qRound(8 * s);
-    const int tileWidth = qRound(140 * s);
+    const int tileWidth = qRound(128 * s);
     const int tileHeight = qRound(112 * s);
     const int width = ItemMax * tileWidth + (ItemMax - 1) * gap + 2 * padding;
 
     int y = 0;
-    layout.header = QRect(0, y, width, qRound(34 * s));
+    layout.header = QRect(0, y, width, qRound((m_LiveStats.pcAvailable ? 58 : 34) * s));
     y += layout.header.height() + padding;
     for (int item = 0; item < ItemMax; item++) {
         layout.tiles[item] = QRect(padding + item * (tileWidth + gap), y, tileWidth, tileHeight);
@@ -1078,6 +1084,34 @@ QString StreamMenu::statusText() const
         parts.append(tr("Ping %1 ms").arg(m_LiveStats.rttMs));
     }
 
+    return parts.join(QStringLiteral("   ·   "));
+}
+
+QString StreamMenu::profileName() const
+{
+    if (m_LiveStats.pcProfile == "silent") {
+        return tr("Silent");
+    }
+    else if (m_LiveStats.pcProfile == "balanced") {
+        return tr("Balanced");
+    }
+    else if (m_LiveStats.pcProfile == "performance") {
+        return tr("Performance");
+    }
+    return tr("—");
+}
+
+QString StreamMenu::pcStatusText() const
+{
+    if (!m_LiveStats.pcValid) {
+        return tr("PC: waiting for sensors…");
+    }
+
+    QStringList parts;
+    parts.append(tr("GPU %1 °C").arg(m_LiveStats.gpuTemperatureC));
+    parts.append(tr("%1 W").arg(qRound(m_LiveStats.gpuPowerW)));
+    parts.append(tr("Fans %1%").arg(m_LiveStats.gpuFanPercent));
+    parts.append(tr("Profile: %1").arg(profileName()));
     return parts.join(QStringLiteral("   ·   "));
 }
 
@@ -1259,7 +1293,17 @@ void StreamMenu::render()
     painter.setFont(menuFont(13 * s));
     painter.setPen(k_TextColor);
     const int headerInset = qRound(12 * s);
-    drawFittedText(painter, m_Layout.header.adjusted(headerInset, 0, -headerInset, 0), Qt::AlignCenter, statusText());
+    if (m_LiveStats.pcAvailable) {
+        const int lineHeight = m_Layout.header.height() / 2;
+        QRect streamLine(m_Layout.header.left() + headerInset, m_Layout.header.top() + qRound(3 * s),
+                         m_Layout.header.width() - 2 * headerInset, lineHeight);
+        drawFittedText(painter, streamLine, Qt::AlignCenter, statusText());
+        painter.setPen(k_SecondaryTextColor);
+        drawFittedText(painter, streamLine.translated(0, lineHeight - qRound(4 * s)), Qt::AlignCenter, pcStatusText());
+    }
+    else {
+        drawFittedText(painter, m_Layout.header.adjusted(headerInset, 0, -headerInset, 0), Qt::AlignCenter, statusText());
+    }
     painter.setPen(QPen(k_BorderColor, 1));
     painter.drawLine(m_Layout.header.left() + 1, m_Layout.header.bottom(),
                      m_Layout.header.right() - 1, m_Layout.header.bottom());
@@ -1269,6 +1313,8 @@ void StreamMenu::render()
         ":/res/logout.svg",
         ":/res/mouse.svg",
         ":/res/fullscreen.svg",
+        ":/res/keyboard.svg",
+        ":/res/thermostat.svg",
         ":/res/tune.svg",
         ":/res/volume_up.svg",
         ":/res/speed.svg",
@@ -1278,6 +1324,8 @@ void StreamMenu::render()
         tr("Disconnect"),
         tr("Release mouse"),
         m_LiveStats.fullScreen ? tr("Windowed") : tr("Full screen"),
+        m_LiveStats.systemKeysCaptured ? tr("Win keys: On") : tr("Win keys: Off"),
+        tr("Noise: %1").arg(profileName()),
         tr("Stream settings"),
         tr("Volume: %1%").arg(getVolume()),
         m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug) ? tr("Stats: On") : tr("Stats: Off"),
