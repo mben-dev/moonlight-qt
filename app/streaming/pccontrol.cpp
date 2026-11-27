@@ -109,14 +109,44 @@ void PcControl::setProfile(const QString& name)
     SDL_UnlockMutex(m_Lock);
 }
 
-bool PcControl::runHelper(const QString& argument)
+void PcControl::enqueue(const QString& script, const QString& argument)
+{
+    SDL_LockMutex(m_Lock);
+    m_Queue.append(script);
+    m_Queue.append(argument);
+    SDL_CondSignal(m_Wake);
+    SDL_UnlockMutex(m_Lock);
+}
+
+void PcControl::setFpsLimit(int fps)
+{
+    SDL_LockMutex(m_Lock);
+    m_Status.fpsLimit = fps;
+    SDL_UnlockMutex(m_Lock);
+
+    enqueue("fps-limit.ps1", fps > 0 ? QString("set %1").arg(fps) : QString("off"));
+}
+
+void PcControl::repairInput()
+{
+    enqueue("pc-action.ps1", "repair-input");
+}
+
+void PcControl::sleepHost()
+{
+    enqueue("pc-action.ps1", "sleep");
+}
+
+// Runs one of the fixed helper scripts installed on the host. Only script names and
+// arguments chosen by this class ever reach the command line.
+bool PcControl::runHelper(const QString& script, const QString& argument, bool parseStatus)
 {
     QStringList arguments = {
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=5",
         "-o", "LogLevel=ERROR",
         m_Target,
-        "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\ProgramData\\HomeStream\\gpu-profile.ps1 " + argument,
+        "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\ProgramData\\HomeStream\\" + script + " " + argument,
     };
 
     QProcess ssh;
@@ -128,6 +158,10 @@ bool PcControl::runHelper(const QString& argument)
     }
     if (ssh.exitStatus() != QProcess::NormalExit || ssh.exitCode() != 0) {
         return false;
+    }
+
+    if (!parseStatus) {
+        return true;
     }
 
     // The helper prints one JSON object as its last line
@@ -147,6 +181,9 @@ bool PcControl::runHelper(const QString& argument)
     m_Status.gpuTemperatureC = gpu["temperature_c"].toInt();
     m_Status.gpuPowerW = gpu["power_w"].toDouble();
     m_Status.gpuFanPercent = gpu["fan_pct"].toInt();
+    if (m_Queue.isEmpty()) {
+        m_Status.fpsLimit = root["fps_limit"].toInt();
+    }
     SDL_UnlockMutex(m_Lock);
     return true;
 }
@@ -164,7 +201,7 @@ int PcControl::threadProc(void* context)
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                         "Switching the PC to the %s profile",
                         qPrintable(profile));
-            bool ok = me->runHelper(profile);
+            bool ok = me->runHelper("gpu-profile.ps1", profile, true);
 
             SDL_LockMutex(me->m_Lock);
             if (!ok) {
@@ -178,14 +215,31 @@ int PcControl::threadProc(void* context)
                 me->m_PendingProfile.clear();
             }
         }
+        else if (!me->m_Queue.isEmpty()) {
+            QString script = me->m_Queue.takeFirst();
+            QString argument = me->m_Queue.takeFirst();
+            SDL_UnlockMutex(me->m_Lock);
+
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Running %s %s on the PC",
+                        qPrintable(script), qPrintable(argument));
+            bool ok = me->runHelper(script, argument, false);
+
+            SDL_LockMutex(me->m_Lock);
+            if (!ok) {
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                            "%s %s failed on the PC",
+                            qPrintable(script), qPrintable(argument));
+            }
+        }
         else if (me->m_Polling) {
             SDL_UnlockMutex(me->m_Lock);
-            bool ok = me->runHelper("status");
+            bool ok = me->runHelper("gpu-profile.ps1", "status", true);
             SDL_LockMutex(me->m_Lock);
             if (!ok) {
                 me->m_Status.valid = false;
             }
-            if (!me->m_Stop && me->m_PendingProfile.isEmpty()) {
+            if (!me->m_Stop && me->m_PendingProfile.isEmpty() && me->m_Queue.isEmpty()) {
                 SDL_CondWaitTimeout(me->m_Wake, me->m_Lock, POLL_INTERVAL_MS);
             }
         }

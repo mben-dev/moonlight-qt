@@ -40,6 +40,9 @@ public:
         CycleGpuProfile,
         ToggleMouseMode,
         SetGpuProfile,
+        SetFpsLimit,
+        RepairInput,
+        SleepHost,
         Open,
     };
 
@@ -74,6 +77,7 @@ public:
         int gpuTemperatureC;
         double gpuPowerW;
         int gpuFanPercent;
+        int hostFpsLimit;
     };
 
     struct StreamSettings
@@ -115,6 +119,10 @@ public:
         IdReleaseMouseRow,
         IdSystemKeys,
         IdForceQuit,
+        IdFpsLimitOff,
+        IdFpsLimit60,
+        IdRepairInput,
+        IdSleepHost,
         IdProfile = 40,         // + index of the profile
         IdOption = 100,         // + settings row * 20 + index of the option
     };
@@ -183,6 +191,9 @@ public:
 
     // Noise profile chosen in the menu (Action::SetGpuProfile)
     QString getRequestedProfile() const;
+
+    // Host frame rate limit chosen in the menu, 0 for none (Action::SetFpsLimit)
+    int getRequestedFpsLimit() const;
 
     // Volume in percent selected with the Volume tile (Action::SetVolume)
     int getVolume() const;
@@ -331,6 +342,10 @@ private:
     int m_Focus;
     QVector<Element> m_Elements;
     QString m_RequestedProfile;
+    int m_RequestedFpsLimit;
+
+    // Button waiting for a second press to confirm, IdNone when there is none
+    int m_ArmedId;
 
     // Top-left corner of the published surface in drawable pixels
     QPoint m_Origin;

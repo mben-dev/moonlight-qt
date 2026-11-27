@@ -172,6 +172,8 @@ StreamMenu::StreamMenu(Overlay::OverlayManager& overlayManager)
       m_LiveStats(),
       m_Page(PageStream),
       m_Focus(IdNone),
+      m_RequestedFpsLimit(0),
+      m_ArmedId(IdNone),
       m_PillAnchor(0.5, 0.0),
       m_PillVisible(false),
       m_PillHover(false),
@@ -194,6 +196,7 @@ void StreamMenu::open(SDL_Window* window, const StreamSettings& current, const S
     m_SwapFaceButtons = swapFaceButtons;
     m_SelectedItem = ItemFullscreen;
     m_Focus = IdNone;
+    m_ArmedId = IdNone;
     m_ForceQuitArmed = false;
     m_SettingsOpen = false;
     m_SettingsRow = RowResolution;
@@ -368,11 +371,33 @@ void StreamMenu::renderPill()
     const QRect rect = pillRect();
     const bool active = m_PillHover || m_PillPressed;
 
-    QImage image(rect.size(), QImage::Format_ARGB32_Premultiplied);
+    // A label names the button while the pointer is on it
+#ifdef Q_OS_DARWIN
+    const QString label = tr("Menu HomeStream  ·  ⌥⌘O");
+#else
+    const QString label = tr("Menu HomeStream  ·  Ctrl+Alt+Maj+O");
+#endif
+    const QFont labelFont = menuFont(12.5 * s, true);
+    const int labelGap = qRound(8 * s);
+    const int labelInset = qRound(12 * s);
+    const int labelWidth = active ? qCeil(QFontMetricsF(labelFont).horizontalAdvance(label)) + 2 * labelInset : 0;
+
+    QImage image(QSize(rect.width() + (active ? labelGap + labelWidth : 0), rect.height()), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
 
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+
+    if (active) {
+        const QRectF labelRect(rect.width() + labelGap + 0.5, qRound(6 * s) + 0.5, labelWidth - 1, rect.height() - 2 * qRound(6 * s) - 1);
+        painter.setPen(QPen(k_BorderColor, 1));
+        painter.setBrush(k_PanelColor);
+        painter.drawRoundedRect(labelRect, 8 * s, 8 * s);
+        painter.setFont(labelFont);
+        painter.setPen(k_TextColor);
+        painter.drawText(labelRect, Qt::AlignCenter, label);
+    }
 
     // Barely there until the pointer comes close
     QColor fill = k_PanelColor;
@@ -612,9 +637,14 @@ QPoint StreamMenu::windowToSurface(int x, int y) const
 
 // Base size of the menu window, before scaling
 #define MENU_WIDTH 1180
-#define MENU_HEIGHT 700
+#define MENU_HEIGHT 780
 
 static const char* const k_ProfileNames[] = { "silent", "balanced", "performance" };
+
+int StreamMenu::getRequestedFpsLimit() const
+{
+    return m_RequestedFpsLimit;
+}
 
 QString StreamMenu::getRequestedProfile() const
 {
@@ -670,13 +700,21 @@ void StreamMenu::moveFocus(int delta)
     }
 
     m_Focus = m_Elements[index].id;
-    m_ForceQuitArmed = false;
+    m_ArmedId = IdNone;
 }
 
 StreamMenu::Action StreamMenu::activate(int id)
 {
-    if (id != IdForceQuit) {
-        m_ForceQuitArmed = false;
+    // Destructive buttons act on their second press
+    if (id == IdForceQuit || id == IdSleepHost || id == IdRepairInput) {
+        if (m_ArmedId != id) {
+            m_ArmedId = id;
+            return Action::None;
+        }
+        m_ArmedId = IdNone;
+    }
+    else {
+        m_ArmedId = IdNone;
     }
 
     switch (id) {
@@ -700,12 +738,18 @@ StreamMenu::Action StreamMenu::activate(int id)
     case IdSystemKeys:
         return Action::ToggleSystemKeys;
     case IdForceQuit:
-        // Require a second confirmation before quitting the app
-        if (m_ForceQuitArmed) {
-            return Action::ForceQuitApp;
+        return Action::ForceQuitApp;
+    case IdSleepHost:
+        return m_LiveStats.pcAvailable ? Action::SleepHost : Action::None;
+    case IdRepairInput:
+        return m_LiveStats.pcAvailable ? Action::RepairInput : Action::None;
+    case IdFpsLimitOff:
+    case IdFpsLimit60:
+        if (!m_LiveStats.pcAvailable) {
+            return Action::None;
         }
-        m_ForceQuitArmed = true;
-        return Action::None;
+        m_RequestedFpsLimit = id == IdFpsLimit60 ? 60 : 0;
+        return Action::SetFpsLimit;
     default:
         break;
     }
@@ -831,7 +875,7 @@ bool StreamMenu::handleEvent(const SDL_Event& event, Action& action)
         int hovered = elementAt(pos);
         if (hovered != IdNone && hovered != m_Focus) {
             m_Focus = hovered;
-            m_ForceQuitArmed = false;
+            m_ArmedId = IdNone;
             render();
         }
         return true;
@@ -969,7 +1013,7 @@ void StreamMenu::render()
         QColor fill = focused ? k_SelectedColor : k_TileColor;
         QColor text = enabled ? (focused ? k_TextColor : k_SecondaryTextColor) : k_DisabledTextColor;
         QPen outline = Qt::NoPen;
-        if (danger && id == IdForceQuit && m_ForceQuitArmed) {
+        if (danger && m_ArmedId == id) {
             fill = k_DangerColor;
             text = k_TextColor;
         }
@@ -1293,11 +1337,25 @@ void StreamMenu::render()
             segmented({ IdProfile, IdProfile + 1, IdProfile + 2 },
                       { tr("Silencieux"), tr("Équilibré"), tr("Performance") }, selectedProfile,
                       row(tr("Profil"), tr("Limite la puissance de la carte graphique pour calmer ses ventilateurs."), px(340)));
-            y += px(10);
+            segmented({ IdFpsLimitOff, IdFpsLimit60 }, { tr("Aucune"), tr("60 FPS") },
+                      m_LiveStats.pcValid ? (m_LiveStats.hostFpsLimit == 60 ? 1 : (m_LiveStats.hostFpsLimit == 0 ? 0 : -1)) : -1,
+                      row(tr("Limite d'images"), tr("Au-delà de 60 images par seconde, la carte chauffe pour rien."), px(220)));
+            y += px(6);
+
+            sectionTitle(tr("Dépannage"));
+            button(IdRepairInput, nullptr, m_ArmedId == IdRepairInput ? tr("Confirmer") : tr("Réparer"),
+                   row(tr("Clavier et souris inactifs"), tr("Relance les services d'entrée du PC. Le stream se coupe un instant."), px(150)),
+                   false, true, true);
+            y += px(6);
         }
 
         sectionTitle(tr("Session"));
-        button(IdForceQuit, nullptr, m_ForceQuitArmed ? tr("Confirmer") : tr("Fermer l'app"),
+        if (m_LiveStats.pcAvailable) {
+            button(IdSleepHost, nullptr, m_ArmedId == IdSleepHost ? tr("Confirmer") : tr("Mettre en veille"),
+                   row(tr("Mettre le PC en veille"), tr("Le stream se termine. Le PC se réveille depuis HomeStream."), px(150)),
+                   false, true, true);
+        }
+        button(IdForceQuit, nullptr, m_ArmedId == IdForceQuit ? tr("Confirmer") : tr("Fermer l'app"),
                row(tr("Fermer l'app sur le PC"), tr("Quitte l'application streamée, puis déconnecte."), px(150)),
                false, true, true);
     }

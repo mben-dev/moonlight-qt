@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 #include "SDL_compat.h"
 
@@ -18,6 +19,9 @@ public:
         int gpuTemperatureC;
         double gpuPowerW;
         int gpuFanPercent;
+
+        // Frame rate limit of the host's graphics driver, 0 when there is none
+        int fpsLimit;
     };
 
     PcControl();
@@ -38,9 +42,20 @@ public:
     // Switches to the given profile (silent, balanced or performance)
     void setProfile(const QString& name);
 
+    // Sets the frame rate limit of the host's graphics driver, 0 removes it
+    void setFpsLimit(int fps);
+
+    // Restarts the services that inject keyboard and mouse input on the host.
+    // The stream drops while they restart.
+    void repairInput();
+
+    // Suspends the host a few seconds later
+    void sleepHost();
+
 private:
     static int threadProc(void* context);
-    bool runHelper(const QString& argument);
+    bool runHelper(const QString& script, const QString& argument, bool parseStatus);
+    void enqueue(const QString& script, const QString& argument);
 
     QString m_Target;
     SDL_Thread* m_Thread;
@@ -49,5 +64,8 @@ private:
     bool m_Stop;
     bool m_Polling;
     QString m_PendingProfile;
+
+    // Other requests, as script and argument pairs, run in order
+    QStringList m_Queue;
     Status m_Status;
 };

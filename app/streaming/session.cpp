@@ -1875,6 +1875,7 @@ StreamMenu::LiveStats Session::getLiveStats()
     stats.gpuTemperatureC = pc.gpuTemperatureC;
     stats.gpuPowerW = pc.gpuPowerW;
     stats.gpuFanPercent = pc.gpuFanPercent;
+    stats.hostFpsLimit = pc.fpsLimit;
 
     // This runs about once per second while the menu is open
     if (pc.valid) {
@@ -1983,6 +1984,25 @@ bool Session::handleStreamMenuEvent(const SDL_Event& event)
     case StreamMenu::Action::SetGpuProfile:
         m_PcControl.setProfile(m_StreamMenu.getRequestedProfile());
         m_StreamMenu.setLiveStats(getLiveStats());
+        return consumed;
+
+    case StreamMenu::Action::SetFpsLimit:
+        m_PcControl.setFpsLimit(m_StreamMenu.getRequestedFpsLimit());
+        m_StreamMenu.setLiveStats(getLiveStats());
+        return consumed;
+
+    case StreamMenu::Action::RepairInput:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Asking the PC to restart its input services");
+        m_PcControl.repairInput();
+        m_StreamMenu.refresh();
+        return consumed;
+
+    case StreamMenu::Action::SleepHost:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Asking the PC to sleep");
+        m_PcControl.sleepHost();
+        m_StreamMenu.refresh();
         return consumed;
 
     case StreamMenu::Action::CycleGpuProfile:
