@@ -1884,6 +1884,7 @@ bool Session::handleStreamMenuEvent(const SDL_Event& event)
 
     switch (action) {
     case StreamMenu::Action::None:
+    case StreamMenu::Action::Open:
         return consumed;
 
     case StreamMenu::Action::Close:
@@ -2291,6 +2292,9 @@ void Session::exec()
 
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.
+    // The renderer may not exist yet. It draws the button once it does.
+    m_StreamMenu.showPill(m_Window);
+
     SDL_Event event;
     for (;;) {
         // Keep the stats in the stream menu header current
@@ -2330,9 +2334,21 @@ void Session::exec()
             continue;
         }
 #endif
-        // Input goes to the stream menu while it is open
-        if (m_StreamMenu.isOpen() && handleStreamMenuEvent(event)) {
-            continue;
+        if (m_StreamMenu.isOpen()) {
+            // Input goes to the stream menu while it is open
+            if (handleStreamMenuEvent(event)) {
+                continue;
+            }
+        }
+        else {
+            // Otherwise its floating button gets the first look at the mouse
+            StreamMenu::Action pillAction;
+            if (m_StreamMenu.handlePillEvent(event, pillAction)) {
+                if (pillAction == StreamMenu::Action::Open) {
+                    openStreamMenu(false);
+                }
+                continue;
+            }
         }
 
         switch (event.type) {
@@ -2596,6 +2612,10 @@ void Session::exec()
                                 "Closing stream menu, since the new renderer doesn't support it");
                     closeStreamMenu();
                 }
+            }
+            else if (m_OverlayManager.isOverlaySupported(Overlay::OverlayStreamMenu)) {
+                // Same for its floating button
+                m_StreamMenu.refresh();
             }
             break;
 

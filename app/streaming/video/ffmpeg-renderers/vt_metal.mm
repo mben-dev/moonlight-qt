@@ -539,9 +539,17 @@ public:
                     renderRect.y = m_LastDrawableHeight - overlayTexture.height;
                 }
                 else if (i == Overlay::OverlayStreamMenu) {
-                    // Center
-                    renderRect.x = (m_LastDrawableWidth - (int)overlayTexture.width) / 2;
-                    renderRect.y = (m_LastDrawableHeight - (int)overlayTexture.height) / 2;
+                    int originX, originY;
+                    if (Session::get()->getOverlayManager().getOverlayOrigin(Overlay::OverlayStreamMenu, &originX, &originY)) {
+                        // Placed by the menu, with the origin at the top left
+                        renderRect.x = originX;
+                        renderRect.y = m_LastDrawableHeight - originY - (int)overlayTexture.height;
+                    }
+                    else {
+                        // Center
+                        renderRect.x = (m_LastDrawableWidth - (int)overlayTexture.width) / 2;
+                        renderRect.y = (m_LastDrawableHeight - (int)overlayTexture.height) / 2;
+                    }
                 }
 
                 renderRect.w = overlayTexture.width;

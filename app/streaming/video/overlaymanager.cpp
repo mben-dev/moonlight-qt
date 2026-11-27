@@ -8,6 +8,11 @@ OverlayManager::OverlayManager() :
     m_FontData(Path::readDataFile("ModeSeven.ttf"))
 {
     memset(m_Overlays, 0, sizeof(m_Overlays));
+    for (int i = 0; i < OverlayMax; i++) {
+        SDL_AtomicSet(&m_HasOrigin[i], 0);
+        SDL_AtomicSet(&m_OriginX[i], 0);
+        SDL_AtomicSet(&m_OriginY[i], 0);
+    }
 
     m_Overlays[OverlayType::OverlayDebug].color = {0xD0, 0xD0, 0x00, 0xFF};
     m_Overlays[OverlayType::OverlayDebug].fontSize = 20;
@@ -251,3 +256,21 @@ SDL_Surface* OverlayManager::RenderTextOutlinedWrapped(TTF_Font* font, const cha
 }
 
 
+
+void OverlayManager::setOverlayOrigin(OverlayType type, int x, int y)
+{
+    SDL_AtomicSet(&m_OriginX[type], x);
+    SDL_AtomicSet(&m_OriginY[type], y);
+    SDL_AtomicSet(&m_HasOrigin[type], 1);
+}
+
+bool OverlayManager::getOverlayOrigin(OverlayType type, int* x, int* y)
+{
+    if (!SDL_AtomicGet(&m_HasOrigin[type])) {
+        return false;
+    }
+
+    *x = SDL_AtomicGet(&m_OriginX[type]);
+    *y = SDL_AtomicGet(&m_OriginY[type]);
+    return true;
+}

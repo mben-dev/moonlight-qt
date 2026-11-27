@@ -44,6 +44,11 @@ public:
     SDL_Surface* getUpdatedOverlaySurface(OverlayType type);
     void updateOverlaySurface(OverlayType type, SDL_Surface* surface);
 
+    // Top-left corner of the overlay in drawable pixels. Renderers that don't
+    // support positioned overlays keep using their default placement.
+    void setOverlayOrigin(OverlayType type, int x, int y);
+    bool getOverlayOrigin(OverlayType type, int* x, int* y);
+
     void setOverlayRenderer(IOverlayRenderer* renderer);
     bool isOverlaySupported(OverlayType type);
 
@@ -61,6 +66,9 @@ private:
         TTF_Font* font;
         SDL_Surface* surface;
     } m_Overlays[OverlayMax];
+    SDL_atomic_t m_HasOrigin[OverlayMax];
+    SDL_atomic_t m_OriginX[OverlayMax];
+    SDL_atomic_t m_OriginY[OverlayMax];
     IOverlayRenderer* m_Renderer;
     QByteArray m_FontData;
     QReadWriteLock m_OverlayRendererLock;

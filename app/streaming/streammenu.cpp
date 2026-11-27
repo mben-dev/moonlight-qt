@@ -5,6 +5,8 @@
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QPainter>
+#include <QPainterPath>
+#include <QSettings>
 #include <QStringList>
 #include <QSvgRenderer>
 #include <QtMath>
@@ -22,19 +24,32 @@
 #endif
 #endif
 
-// Colors follow the Material dark theme used by the rest of the client
-static const QColor k_PanelColor(0x30, 0x30, 0x30, 0xF2);
-static const QColor k_BorderColor(0x4A, 0x4A, 0x4A);
-static const QColor k_TileColor(0x3C, 0x3C, 0x3C);
-static const QColor k_SelectedColor(0x61, 0x61, 0x61);
-static const QColor k_DangerColor(0xB7, 0x1C, 0x1C);
-static const QColor k_RowFocusColor(0x3C, 0x3C, 0x3C);
-static const QColor k_TrackColor(0x5A, 0x5A, 0x5A);
-static const QColor k_TrackFillColor(0xE0, 0xE0, 0xE0);
-static const QColor k_TickColor(0x8A, 0x8A, 0x8A);
+// Dark translucent chrome with one blue accent for switched-on controls
+static const QColor k_PanelColor(0x16, 0x18, 0x1C, 0xF0);
+static const QColor k_BorderColor(0xFF, 0xFF, 0xFF, 0x24);
+static const QColor k_TileColor(0xFF, 0xFF, 0xFF, 0x14);
+static const QColor k_SelectedColor(0xFF, 0xFF, 0xFF, 0x30);
+static const QColor k_DangerColor(0xC6, 0x28, 0x28);
+static const QColor k_DangerTextColor(0xFF, 0x8A, 0x80);
+static const QColor k_AccentFillColor(0x3B, 0x82, 0xF6, 0x48);
+static const QColor k_AccentFillSelectedColor(0x3B, 0x82, 0xF6, 0x78);
+static const QColor k_AccentBorderColor(0x60, 0xA5, 0xFA, 0xC0);
+static const QColor k_AccentTextColor(0xBF, 0xDB, 0xFE);
+static const QColor k_RowFocusColor(0xFF, 0xFF, 0xFF, 0x12);
+static const QColor k_TrackColor(0xFF, 0xFF, 0xFF, 0x38);
+static const QColor k_TrackFillColor(0x60, 0xA5, 0xFA);
+static const QColor k_TickColor(0xFF, 0xFF, 0xFF, 0x60);
 static const QColor k_TextColor(0xFF, 0xFF, 0xFF);
-static const QColor k_SecondaryTextColor(0xB0, 0xB0, 0xB0);
-static const QColor k_DisabledTextColor(0x80, 0x80, 0x80);
+static const QColor k_SecondaryTextColor(0xC4, 0xC9, 0xD1);
+static const QColor k_DisabledTextColor(0x7A, 0x80, 0x8A);
+
+#define SER_PILLX "overlaypillx"
+#define SER_PILLY "overlaypilly"
+
+// Space kept between the menu or its button and the window edges, before scaling
+#define EDGE_MARGIN 12
+
+static QFont menuFont(double pixelSize, bool bold = false);
 
 // Distance from center before a stick movement counts as navigation
 #define STICK_NAV_THRESHOLD 16000
@@ -142,7 +157,7 @@ StreamMenu::StreamMenu(Overlay::OverlayManager& overlayManager)
       m_UsingGamepad(false),
       m_SwapFaceButtons(false),
       m_AppliedRows(0),
-      m_SelectedItem(ItemQuitStream),
+      m_SelectedItem(ItemFullscreen),
       m_ForceQuitArmed(false),
       m_SettingsOpen(false),
       m_SettingsRow(RowResolution),
@@ -157,6 +172,11 @@ StreamMenu::StreamMenu(Overlay::OverlayManager& overlayManager)
       m_InitialIndex(),
       m_StickDirection(),
       m_LiveStats(),
+      m_PillAnchor(0.5, 0.0),
+      m_PillVisible(false),
+      m_PillHover(false),
+      m_PillPressed(false),
+      m_PillDragged(false),
       m_IconCacheScale(0)
 {
 }
@@ -172,7 +192,7 @@ void StreamMenu::open(SDL_Window* window, const StreamSettings& current, const S
     m_AppliedRows = appliedRows;
     m_UsingGamepad = fromGamepad;
     m_SwapFaceButtons = swapFaceButtons;
-    m_SelectedItem = ItemQuitStream;
+    m_SelectedItem = ItemFullscreen;
     m_ForceQuitArmed = false;
     m_SettingsOpen = false;
     m_SettingsRow = RowResolution;
@@ -275,7 +295,177 @@ void StreamMenu::close()
     m_Open = false;
     m_DraggingRow = -1;
     m_DraggingVolume = false;
-    m_OverlayManager.setOverlayState(Overlay::OverlayStreamMenu, false);
+
+    if (m_PillVisible) {
+        // Back to the floating button
+        m_PillHover = false;
+        m_PillPressed = false;
+        renderPill();
+    }
+    else {
+        m_OverlayManager.setOverlayState(Overlay::OverlayStreamMenu, false);
+    }
+}
+
+void StreamMenu::showPill(SDL_Window* window)
+{
+    QSettings settings;
+    m_PillAnchor = QPointF(qBound(0.0, settings.value(SER_PILLX, 0.5).toDouble(), 1.0),
+                           qBound(0.0, settings.value(SER_PILLY, 0.0).toDouble(), 1.0));
+
+    m_Window = window;
+    m_PillVisible = true;
+    if (!m_Open) {
+        m_OverlayManager.setOverlayState(Overlay::OverlayStreamMenu, true);
+        renderPill();
+    }
+}
+
+double StreamMenu::pillScale() const
+{
+    int width, height;
+    getDrawableSize(m_Window, &width, &height);
+    return qBound(0.8, SDL_min(height / 1000.0, width / 1600.0), 3.0);
+}
+
+QRect StreamMenu::pillRect() const
+{
+    int width, height;
+    getDrawableSize(m_Window, &width, &height);
+
+    const double s = pillScale();
+    const int size = qRound(40 * s);
+    const int margin = qRound(EDGE_MARGIN * s);
+
+    // The anchor is the center, kept fully inside the window
+    int x = qRound(m_PillAnchor.x() * width) - size / 2;
+    int y = qRound(m_PillAnchor.y() * height) - size / 2;
+    x = qBound(margin, x, qMax(margin, width - size - margin));
+    y = qBound(margin, y, qMax(margin, height - size - margin));
+    return QRect(x, y, size, size);
+}
+
+void StreamMenu::movePill(const QPoint& center)
+{
+    int width, height;
+    getDrawableSize(m_Window, &width, &height);
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+
+    m_PillAnchor = QPointF(qBound(0.0, (double)center.x() / width, 1.0),
+                           qBound(0.0, (double)center.y() / height, 1.0));
+}
+
+void StreamMenu::renderPill()
+{
+    if (m_Window == nullptr) {
+        return;
+    }
+
+    const double s = pillScale();
+    const QRect rect = pillRect();
+    const bool active = m_PillHover || m_PillPressed;
+
+    QImage image(rect.size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    // Barely there until the pointer comes close
+    QColor fill = k_PanelColor;
+    fill.setAlpha(active ? 0xF0 : 0x70);
+    QColor border = k_BorderColor;
+    border.setAlpha(active ? 0x60 : 0x24);
+    painter.setPen(QPen(border, 1));
+    painter.setBrush(fill);
+    const double radius = 11 * s;
+    painter.drawRoundedRect(QRectF(0.5, 0.5, rect.width() - 1, rect.height() - 1), radius, radius);
+
+    QColor iconColor = k_TextColor;
+    iconColor.setAlpha(active ? 0xFF : 0x90);
+    const int iconSize = qRound(22 * s);
+    drawIcon(painter, ":/res/tune.svg",
+             QRect((rect.width() - iconSize) / 2, (rect.height() - iconSize) / 2, iconSize, iconSize), iconColor);
+    painter.end();
+
+    publish(image, rect.topLeft());
+}
+
+bool StreamMenu::handlePillEvent(const SDL_Event& event, Action& action)
+{
+    action = Action::None;
+
+    if (m_Open || !m_PillVisible || m_Window == nullptr) {
+        return false;
+    }
+
+    switch (event.type) {
+    case SDL_MOUSEMOTION:
+    {
+        QPoint pos = windowToDrawable(event.motion.x, event.motion.y);
+
+        if (m_PillPressed) {
+            // A press only becomes a drag after some movement, so clicks stay clicks
+            if (!m_PillDragged && (pos - m_PillPressPos).manhattanLength() > qRound(6 * pillScale())) {
+                m_PillDragged = true;
+            }
+            if (m_PillDragged) {
+                movePill(pos);
+                renderPill();
+            }
+            return true;
+        }
+
+        // The pointer is locked to the stream in relative mode and can't reach the button
+        bool hover = !SDL_GetRelativeMouseMode() && pillRect().contains(pos);
+        if (hover != m_PillHover) {
+            m_PillHover = hover;
+            renderPill();
+        }
+        return hover;
+    }
+
+    case SDL_MOUSEBUTTONDOWN:
+    {
+        if (event.button.button != SDL_BUTTON_LEFT || SDL_GetRelativeMouseMode()) {
+            return false;
+        }
+
+        QPoint pos = windowToDrawable(event.button.x, event.button.y);
+        if (!pillRect().contains(pos)) {
+            return false;
+        }
+
+        m_PillPressed = true;
+        m_PillDragged = false;
+        m_PillPressPos = pos;
+        renderPill();
+        return true;
+    }
+
+    case SDL_MOUSEBUTTONUP:
+        if (!m_PillPressed || event.button.button != SDL_BUTTON_LEFT) {
+            return false;
+        }
+
+        m_PillPressed = false;
+        if (m_PillDragged) {
+            m_PillDragged = false;
+
+            QSettings settings;
+            settings.setValue(SER_PILLX, m_PillAnchor.x());
+            settings.setValue(SER_PILLY, m_PillAnchor.y());
+            renderPill();
+        }
+        else {
+            action = Action::Open;
+        }
+        return true;
+    }
+
+    return false;
 }
 
 bool StreamMenu::isOpen() const
@@ -287,6 +477,9 @@ void StreamMenu::refresh()
 {
     if (m_Open) {
         render();
+    }
+    else if (m_PillVisible) {
+        renderPill();
     }
 }
 
@@ -588,7 +781,7 @@ StreamMenu::Action StreamMenu::navigate(Nav nav)
     return action;
 }
 
-QPoint StreamMenu::windowToSurface(int x, int y) const
+QPoint StreamMenu::windowToDrawable(int x, int y) const
 {
     int windowWidth, windowHeight, drawableWidth, drawableHeight;
     SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
@@ -600,9 +793,12 @@ QPoint StreamMenu::windowToSurface(int x, int y) const
         y = y * drawableHeight / windowHeight;
     }
 
-    // Renderers center the overlay in the drawable area
-    return QPoint(x - (drawableWidth - m_Layout.size.width()) / 2,
-                  y - (drawableHeight - m_Layout.size.height()) / 2);
+    return QPoint(x, y);
+}
+
+QPoint StreamMenu::windowToSurface(int x, int y) const
+{
+    return windowToDrawable(x, y) - m_Origin;
 }
 
 int StreamMenu::trackIndexAt(const QRect& track, int count, int x)
@@ -970,19 +1166,34 @@ StreamMenu::Layout StreamMenu::computeLayout(double s, bool settingsOpen, bool v
 {
     Layout layout = {};
 
-    const int padding = qRound(12 * s);
-    const int gap = qRound(8 * s);
-    const int tileWidth = qRound(128 * s);
-    const int tileHeight = qRound(112 * s);
-    const int width = ItemMax * tileWidth + (ItemMax - 1) * gap + 2 * padding;
+    const int padding = qRound(10 * s);
+    const int gap = qRound(6 * s);
+    const int chipHeight = qRound(34 * s);
+    const int chipInset = qRound(11 * s);
+    const int iconSize = qRound(18 * s);
+    const int iconGap = qRound(7 * s);
 
-    int y = 0;
-    layout.header = QRect(0, y, width, qRound((m_LiveStats.pcAvailable ? 58 : 34) * s));
-    y += layout.header.height() + padding;
+    int y = padding;
+    const int headerHeight = qRound(22 * s);
+    const int chipsTop = y + headerHeight + gap;
+
+    // Chips are as wide as their label. Bold metrics, so focusing one doesn't resize it.
+    QFontMetricsF metrics(menuFont(13 * s, true));
+    int x = padding;
     for (int item = 0; item < ItemMax; item++) {
-        layout.tiles[item] = QRect(padding + item * (tileWidth + gap), y, tileWidth, tileHeight);
+        int chipWidth = 2 * chipInset + iconSize + iconGap + qCeil(metrics.horizontalAdvance(itemLabel(item)));
+        layout.tiles[item] = QRect(x, chipsTop, chipWidth, chipHeight);
+        x += chipWidth + gap;
     }
-    y += tileHeight + padding;
+    const int width = qMax(x - gap + padding, qRound(620 * s));
+
+    // The two actions that end the session sit apart, at the right edge
+    const int shift = width - padding - (layout.tiles[ItemForceQuitApp].right() + 1);
+    layout.tiles[ItemQuitStream].translate(shift, 0);
+    layout.tiles[ItemForceQuitApp].translate(shift, 0);
+
+    layout.header = QRect(padding, y, width - 2 * padding, headerHeight);
+    y = chipsTop + chipHeight + padding;
 
     const int rowHeight = qRound(76 * s);
     const int trackInset = qRound(24 * s);
@@ -1032,7 +1243,7 @@ QString StreamMenu::acceptKeyName() const
     if (m_UsingGamepad) {
         return m_SwapFaceButtons ? QStringLiteral("B") : QStringLiteral("A");
     }
-    return tr("Enter");
+    return tr("Entrée");
 }
 
 QString StreamMenu::backKeyName() const
@@ -1040,7 +1251,51 @@ QString StreamMenu::backKeyName() const
     if (m_UsingGamepad) {
         return m_SwapFaceButtons ? QStringLiteral("A") : QStringLiteral("B");
     }
-    return tr("Esc");
+    return tr("Échap");
+}
+
+QString StreamMenu::itemLabel(int item) const
+{
+    switch (item) {
+    case ItemFullscreen:
+        return tr("Plein écran");
+    case ItemSystemKeys:
+        return tr("Touches Windows");
+    case ItemReleaseMouse:
+        return tr("Libérer la souris");
+    case ItemGpuProfile:
+        return tr("Bruit : %1").arg(profileName());
+    case ItemStreamSettings:
+        return tr("Qualité");
+    case ItemVolume:
+        return tr("Volume %1 %").arg(getVolume());
+    case ItemStatsOverlay:
+        return tr("Stats");
+    case ItemQuitStream:
+        return tr("Déconnecter");
+    case ItemForceQuitApp:
+        return m_ForceQuitArmed ? tr("Confirmer") : tr("Fermer l'app");
+    default:
+        return QString();
+    }
+}
+
+bool StreamMenu::itemOn(int item) const
+{
+    switch (item) {
+    case ItemFullscreen:
+        return m_LiveStats.fullScreen;
+    case ItemSystemKeys:
+        return m_LiveStats.systemKeysCaptured;
+    case ItemStreamSettings:
+        return m_SettingsOpen;
+    case ItemVolume:
+        return m_VolumeOpen;
+    case ItemStatsOverlay:
+        return m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
+    default:
+        return false;
+    }
 }
 
 QString StreamMenu::statusText() const
@@ -1060,7 +1315,7 @@ QString StreamMenu::statusText() const
     }
 
     QStringList parts;
-    parts.append(tr("Connected"));
+    parts.append(tr("Connecté"));
     parts.append(tr("%1×%2").arg(m_LiveStats.width).arg(m_LiveStats.height));
 
     // Measured values are only known after the first stats window
@@ -1074,11 +1329,11 @@ QString StreamMenu::statusText() const
         parts.append(codec);
     }
     if (m_LiveStats.videoMbps > 0) {
-        parts.append(tr("%1 / %2 Mbps").arg(m_LiveStats.videoMbps, 0, 'f', 1)
+        parts.append(tr("%1 / %2 Mbit/s").arg(m_LiveStats.videoMbps, 0, 'f', 1)
                                        .arg(m_LiveStats.configuredBitrateKbps / 1000.0, 0, 'f', 0));
     }
     else {
-        parts.append(tr("%1 Mbps").arg(m_LiveStats.configuredBitrateKbps / 1000.0, 0, 'f', 0));
+        parts.append(tr("%1 Mbit/s").arg(m_LiveStats.configuredBitrateKbps / 1000.0, 0, 'f', 0));
     }
     if (m_LiveStats.rttMs > 0) {
         parts.append(tr("Ping %1 ms").arg(m_LiveStats.rttMs));
@@ -1090,10 +1345,10 @@ QString StreamMenu::statusText() const
 QString StreamMenu::profileName() const
 {
     if (m_LiveStats.pcProfile == "silent") {
-        return tr("Silent");
+        return tr("Silencieux");
     }
     else if (m_LiveStats.pcProfile == "balanced") {
-        return tr("Balanced");
+        return tr("Équilibré");
     }
     else if (m_LiveStats.pcProfile == "performance") {
         return tr("Performance");
@@ -1104,14 +1359,13 @@ QString StreamMenu::profileName() const
 QString StreamMenu::pcStatusText() const
 {
     if (!m_LiveStats.pcValid) {
-        return tr("PC: waiting for sensors…");
+        return tr("PC : lecture des capteurs…");
     }
 
     QStringList parts;
     parts.append(tr("GPU %1 °C").arg(m_LiveStats.gpuTemperatureC));
     parts.append(tr("%1 W").arg(qRound(m_LiveStats.gpuPowerW)));
-    parts.append(tr("Fans %1%").arg(m_LiveStats.gpuFanPercent));
-    parts.append(tr("Profile: %1").arg(profileName()));
+    parts.append(tr("Ventilateurs %1 %").arg(m_LiveStats.gpuFanPercent));
     return parts.join(QStringLiteral("   ·   "));
 }
 
@@ -1121,19 +1375,19 @@ QString StreamMenu::hintText() const
     const QString back = backKeyName();
 
     if (m_ForceQuitArmed) {
-        return tr("Press %1 again to quit the app on the host").arg(accept);
+        return tr("Appuie encore sur %1 pour fermer l'app sur le PC").arg(accept);
     }
     else if (m_VolumeOpen) {
-        return tr("← →  Adjust volume     %1  Done     %2  Back").arg(accept, back);
+        return tr("← →  Régler le volume     %1  OK     %2  Retour").arg(accept, back);
     }
     else if (m_SettingsOpen && m_SettingsRow == RowApply) {
-        return tr("↑  Settings     ← →  Apply or Save     %1  Select     %2  Back").arg(accept, back);
+        return tr("↑  Réglages     ← →  Appliquer ou Enregistrer     %1  Choisir     %2  Retour").arg(accept, back);
     }
     else if (m_SettingsOpen) {
-        return tr("↑ ↓  Choose     ← →  Adjust     %1  Continue     %2  Back").arg(accept, back);
+        return tr("↑ ↓  Choisir     ← →  Régler     %1  Continuer     %2  Retour").arg(accept, back);
     }
     else {
-        return tr("← →  Move     %1  Select     %2  Close").arg(accept, back);
+        return tr("← →  Naviguer     %1  Choisir     %2  Fermer").arg(accept, back);
     }
 }
 
@@ -1168,7 +1422,7 @@ void StreamMenu::drawIcon(QPainter& painter, const QString& resource, const QRec
     painter.drawImage(rect.topLeft(), *it);
 }
 
-static QFont menuFont(double pixelSize, bool bold = false)
+static QFont menuFont(double pixelSize, bool bold)
 {
     QFont font = QGuiApplication::font();
     font.setPixelSize(qMax(1, qRound(pixelSize)));
@@ -1284,75 +1538,75 @@ void StreamMenu::render()
 
     // Container
     const QRect bounds(QPoint(0, 0), m_Layout.size);
-    painter.fillRect(bounds, k_PanelColor);
+    const double radius = 12 * s;
     painter.setPen(QPen(k_BorderColor, 1));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawRect(QRectF(bounds).adjusted(0.5, 0.5, -0.5, -0.5));
+    painter.setBrush(k_PanelColor);
+    painter.drawRoundedRect(QRectF(bounds).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
 
-    // Header with the state of the stream
-    painter.setFont(menuFont(13 * s));
+    // Header: the stream on the left, the PC on the right
+    painter.setFont(menuFont(12.5 * s));
+    const int streamWidth = m_LiveStats.pcAvailable ? m_Layout.header.width() * 62 / 100 : m_Layout.header.width();
     painter.setPen(k_TextColor);
-    const int headerInset = qRound(12 * s);
+    drawFittedText(painter, QRect(m_Layout.header.left() + qRound(2 * s), m_Layout.header.top(), streamWidth, m_Layout.header.height()),
+                   Qt::AlignLeft | Qt::AlignVCenter, statusText());
     if (m_LiveStats.pcAvailable) {
-        const int lineHeight = m_Layout.header.height() / 2;
-        QRect streamLine(m_Layout.header.left() + headerInset, m_Layout.header.top() + qRound(3 * s),
-                         m_Layout.header.width() - 2 * headerInset, lineHeight);
-        drawFittedText(painter, streamLine, Qt::AlignCenter, statusText());
         painter.setPen(k_SecondaryTextColor);
-        drawFittedText(painter, streamLine.translated(0, lineHeight - qRound(4 * s)), Qt::AlignCenter, pcStatusText());
+        drawFittedText(painter, QRect(m_Layout.header.left() + streamWidth, m_Layout.header.top(),
+                                      m_Layout.header.width() - streamWidth - qRound(2 * s), m_Layout.header.height()),
+                       Qt::AlignRight | Qt::AlignVCenter, pcStatusText());
     }
-    else {
-        drawFittedText(painter, m_Layout.header.adjusted(headerInset, 0, -headerInset, 0), Qt::AlignCenter, statusText());
-    }
-    painter.setPen(QPen(k_BorderColor, 1));
-    painter.drawLine(m_Layout.header.left() + 1, m_Layout.header.bottom(),
-                     m_Layout.header.right() - 1, m_Layout.header.bottom());
 
-    // Tiles
+    // Chips
     static const char* const k_Icons[ItemMax] = {
-        ":/res/logout.svg",
-        ":/res/mouse.svg",
         ":/res/fullscreen.svg",
         ":/res/keyboard.svg",
+        ":/res/mouse.svg",
         ":/res/thermostat.svg",
         ":/res/tune.svg",
         ":/res/volume_up.svg",
         ":/res/speed.svg",
+        ":/res/logout.svg",
         ":/res/stop_FILL1_wght700_GRAD200_opsz48.svg",
     };
-    const QString labels[ItemMax] = {
-        tr("Disconnect"),
-        tr("Release mouse"),
-        m_LiveStats.fullScreen ? tr("Windowed") : tr("Full screen"),
-        m_LiveStats.systemKeysCaptured ? tr("Win keys: On") : tr("Win keys: Off"),
-        tr("Noise: %1").arg(profileName()),
-        tr("Stream settings"),
-        tr("Volume: %1%").arg(getVolume()),
-        m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug) ? tr("Stats: On") : tr("Stats: Off"),
-        m_ForceQuitArmed ? tr("Press again") : tr("Force quit app"),
-    };
 
+    const double chipRadius = 8 * s;
     for (int item = 0; item < ItemMax; item++) {
-        const QRect& tile = m_Layout.tiles[item];
-        bool selected = item == m_SelectedItem;
+        const QRect& chip = m_Layout.tiles[item];
+        const bool selected = item == m_SelectedItem;
+        const bool on = itemOn(item);
+        const bool danger = item == ItemQuitStream || item == ItemForceQuitApp;
+        const bool armed = item == ItemForceQuitApp && m_ForceQuitArmed;
 
-        QColor background = k_TileColor;
-        if (selected) {
-            background = (item == ItemForceQuitApp && m_ForceQuitArmed) ? k_DangerColor : k_SelectedColor;
+        QColor fill = selected ? k_SelectedColor : k_TileColor;
+        QColor text = selected ? k_TextColor : k_SecondaryTextColor;
+        QPen outline = Qt::NoPen;
+        if (armed) {
+            fill = k_DangerColor;
+            text = k_TextColor;
         }
-        painter.fillRect(tile, background);
+        else if (danger) {
+            text = k_DangerTextColor;
+        }
+        else if (on) {
+            fill = selected ? k_AccentFillSelectedColor : k_AccentFillColor;
+            text = k_AccentTextColor;
+            outline = QPen(k_AccentBorderColor, 1);
+        }
 
-        const int iconSize = qRound(44 * s);
-        QRect iconRect(tile.center().x() - iconSize / 2 + 1, tile.top() + qRound(18 * s), iconSize, iconSize);
-        drawIcon(painter, k_Icons[item], iconRect, selected ? k_TextColor : k_SecondaryTextColor);
+        painter.setPen(outline);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(chip).adjusted(0.5, 0.5, -0.5, -0.5), chipRadius, chipRadius);
 
-        painter.setFont(menuFont(15 * s, selected));
-        painter.setPen(selected ? k_TextColor : k_SecondaryTextColor);
-        const int labelInset = qRound(6 * s);
-        drawFittedText(painter,
-                       QRect(tile.left() + labelInset, iconRect.bottom() + qRound(10 * s),
-                             tile.width() - 2 * labelInset, qRound(22 * s)),
-                       Qt::AlignHCenter | Qt::AlignVCenter, labels[item]);
+        const int chipInset = qRound(11 * s);
+        const int iconSize = qRound(18 * s);
+        QRect iconRect(chip.left() + chipInset, chip.center().y() - iconSize / 2 + 1, iconSize, iconSize);
+        drawIcon(painter, k_Icons[item], iconRect, text);
+
+        painter.setFont(menuFont(13 * s, selected));
+        painter.setPen(text);
+        const int textLeft = iconRect.right() + 1 + qRound(7 * s);
+        drawFittedText(painter, QRect(textLeft, chip.top(), chip.right() + 1 - chipInset - textLeft, chip.height()),
+                       Qt::AlignLeft | Qt::AlignVCenter, itemLabel(item));
     }
 
     // Stream settings
@@ -1362,9 +1616,9 @@ void StreamMenu::render()
                          m_Layout.settingsPanel.right() - 1, m_Layout.settingsPanel.top());
 
         const QString rowLabels[RowVideoCodec + 1] = {
-            tr("Resolution"),
-            tr("Frame rate"),
-            tr("Video codec"),
+            tr("Résolution"),
+            tr("Images par seconde"),
+            tr("Codec vidéo"),
         };
 
         for (int row = 0; row <= RowVideoCodec; row++) {
@@ -1384,8 +1638,8 @@ void StreamMenu::render()
             canSaveSettings(),
         };
         const QString buttonLabels[ButtonMax] = {
-            tr("Apply"),
-            (m_JustSaved && !enabled[ButtonSave]) ? tr("Saved") : tr("Save"),
+            tr("Appliquer"),
+            (m_JustSaved && !enabled[ButtonSave]) ? tr("Enregistré") : tr("Enregistrer"),
         };
         for (int button = 0; button < ButtonMax; button++) {
             bool focused = m_SettingsRow == RowApply && m_SelectedButton == button;
@@ -1404,7 +1658,7 @@ void StreamMenu::render()
         painter.drawLine(m_Layout.volumePanel.left() + 1, m_Layout.volumePanel.top(),
                          m_Layout.volumePanel.right() - 1, m_Layout.volumePanel.top());
 
-        drawSliderRow(painter, s, m_Layout.volumeRow, m_Layout.volumeTrack, tr("Client volume"),
+        drawSliderRow(painter, s, m_Layout.volumeRow, m_Layout.volumeTrack, tr("Volume sur ce Mac"),
                       m_VolumeOptions[m_VolumeIndex].label, m_VolumeOptions, m_VolumeIndex, true);
     }
 
@@ -1419,6 +1673,23 @@ void StreamMenu::render()
 
     painter.end();
 
+    // Open under the floating button, centered on it where the window allows
+    int drawableWidth, drawableHeight;
+    getDrawableSize(m_Window, &drawableWidth, &drawableHeight);
+    const int margin = qRound(EDGE_MARGIN * s);
+    QPoint origin((drawableWidth - m_Layout.size.width()) / 2, (drawableHeight - m_Layout.size.height()) / 2);
+    if (m_PillVisible) {
+        const QRect pill = pillRect();
+        origin = QPoint(pill.center().x() - m_Layout.size.width() / 2, pill.top());
+    }
+    origin.setX(qBound(margin, origin.x(), qMax(margin, drawableWidth - m_Layout.size.width() - margin)));
+    origin.setY(qBound(margin, origin.y(), qMax(margin, drawableHeight - m_Layout.size.height() - margin)));
+
+    publish(image, origin);
+}
+
+void StreamMenu::publish(const QImage& image, const QPoint& origin)
+{
     // Overlays use non-premultiplied ARGB8888 surfaces like SDL_ttf produces
     QImage converted = image.convertToFormat(QImage::Format_ARGB32);
     SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, converted.width(), converted.height(),
@@ -1436,5 +1707,7 @@ void StreamMenu::render()
                converted.width() * 4);
     }
 
+    m_Origin = origin;
+    m_OverlayManager.setOverlayOrigin(Overlay::OverlayStreamMenu, origin.x(), origin.y());
     m_OverlayManager.updateOverlaySurface(Overlay::OverlayStreamMenu, surface);
 }

@@ -38,6 +38,7 @@ public:
         ReleaseMouse,
         ToggleSystemKeys,
         CycleGpuProfile,
+        Open,
     };
 
     // Stream state shown in the header of the menu
@@ -95,6 +96,14 @@ public:
     void close();
     bool isOpen() const;
 
+    // Shows the small floating button that opens the menu with a click.
+    // It stays on screen while the menu is closed and can be dragged anywhere.
+    void showPill(SDL_Window* window);
+
+    // Handles hovering, dragging and clicking the floating button while the menu
+    // is closed. Returns true if the event was consumed; a click sets Action::Open.
+    bool handlePillEvent(const SDL_Event& event, Action& action);
+
     // Redraws the menu, for example after the window was resized
     void refresh();
 
@@ -127,14 +136,14 @@ public:
 private:
     enum MenuItem
     {
-        ItemQuitStream,
-        ItemReleaseMouse,
         ItemFullscreen,
         ItemSystemKeys,
+        ItemReleaseMouse,
         ItemGpuProfile,
         ItemStreamSettings,
         ItemVolume,
         ItemStatsOverlay,
+        ItemQuitStream,
         ItemForceQuitApp,
         ItemMax
     };
@@ -200,12 +209,20 @@ private:
     Action activateButton();
 
     bool handleMouseEvent(const SDL_Event& event, Action& action);
+    QPoint windowToDrawable(int x, int y) const;
     QPoint windowToSurface(int x, int y) const;
     static int trackIndexAt(const QRect& track, int count, int x);
 
     double scale() const;
     Layout computeLayout(double s, bool settingsOpen, bool volumeOpen) const;
     void render();
+    void renderPill();
+    void publish(const QImage& image, const QPoint& origin);
+    double pillScale() const;
+    QRect pillRect() const;
+    void movePill(const QPoint& center);
+    QString itemLabel(int item) const;
+    bool itemOn(int item) const;
     void drawSliderRow(QPainter& painter, double s, const QRect& rowRect, const QRect& track,
                        const QString& title, const QString& value, const QVector<Option>& options,
                        int index, bool focused);
@@ -245,6 +262,17 @@ private:
     int m_StickDirection[2];
 
     Layout m_Layout;
+
+    // Top-left corner of the published surface in drawable pixels
+    QPoint m_Origin;
+
+    // Center of the floating button, as a fraction of the drawable size
+    QPointF m_PillAnchor;
+    bool m_PillVisible;
+    bool m_PillHover;
+    bool m_PillPressed;
+    bool m_PillDragged;
+    QPoint m_PillPressPos;
     LiveStats m_LiveStats;
 
     QHash<QString, QImage> m_IconCache;
