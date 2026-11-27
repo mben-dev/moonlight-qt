@@ -661,9 +661,6 @@ StreamMenu::Action StreamMenu::activateItem(MenuItem item)
         m_VolumeOpen = !m_VolumeOpen;
         return Action::None;
 
-    case ItemStatsOverlay:
-        return Action::ToggleStatsOverlay;
-
     case ItemForceQuitApp:
         // Require a second confirmation before quitting the app
         if (m_ForceQuitArmed) {
@@ -1188,7 +1185,8 @@ StreamMenu::Layout StreamMenu::computeLayout(double s, bool settingsOpen, bool v
         layout.tiles[item] = QRect(x, chipsTop, chipWidth, chipHeight);
         x += chipWidth + gap;
     }
-    const int width = qMax(x - gap + padding, qRound(620 * s));
+    const int graphCount = m_LiveStats.pcAvailable ? (int)GraphMax : (int)GraphGpuTemperature;
+    const int width = qMax(x - gap + padding, 2 * padding + graphCount * qRound(150 * s) + (graphCount - 1) * gap);
 
     // The two actions that end the session sit apart, at the right edge
     const int shift = width - padding - (layout.tiles[ItemForceQuitApp].right() + 1);
@@ -1196,7 +1194,15 @@ StreamMenu::Layout StreamMenu::computeLayout(double s, bool settingsOpen, bool v
     layout.tiles[ItemForceQuitApp].translate(shift, 0);
 
     layout.header = QRect(padding, y, width - 2 * padding, headerHeight);
-    y = chipsTop + chipHeight + padding;
+    y = chipsTop + chipHeight + gap;
+
+    // Statistics, always shown with the menu
+    const int graphHeight = qRound(118 * s);
+    const int graphWidth = (width - 2 * padding - (graphCount - 1) * gap) / graphCount;
+    for (int graph = 0; graph < graphCount; graph++) {
+        layout.graphs[graph] = QRect(padding + graph * (graphWidth + gap), y, graphWidth, graphHeight);
+    }
+    y += graphHeight + padding;
 
     const int rowHeight = qRound(76 * s);
     const int trackInset = qRound(24 * s);
@@ -1274,8 +1280,6 @@ QString StreamMenu::itemLabel(int item) const
         return tr("Qualité");
     case ItemVolume:
         return tr("Volume %1 %").arg(getVolume());
-    case ItemStatsOverlay:
-        return tr("Stats");
     case ItemQuitStream:
         return tr("Déconnecter");
     case ItemForceQuitApp:
@@ -1296,8 +1300,6 @@ bool StreamMenu::itemOn(int item) const
         return m_SettingsOpen;
     case ItemVolume:
         return m_VolumeOpen;
-    case ItemStatsOverlay:
-        return m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
     default:
         return false;
     }
@@ -1435,6 +1437,79 @@ static QFont menuFont(double pixelSize, bool bold)
     return font;
 }
 
+// Draws a statistic as a card: its name, its current value and the last minute as an area chart.
+// The vertical scale goes from zero to the highest sample, and at least to minimumTop.
+void StreamMenu::drawGraph(QPainter& painter, double s, const QRect& rect, const QString& title, const QString& value,
+                           const QVector<float>& samples, const QColor& color, float minimumTop)
+{
+    const double radius = 8 * s;
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(k_TileColor);
+    painter.drawRoundedRect(QRectF(rect), radius, radius);
+
+    const int inset = qRound(10 * s);
+    const QRect titleRect(rect.left() + inset, rect.top() + qRound(7 * s), rect.width() - 2 * inset, qRound(16 * s));
+    painter.setFont(menuFont(11.5 * s));
+    painter.setPen(k_SecondaryTextColor);
+    drawFittedText(painter, titleRect, Qt::AlignLeft | Qt::AlignVCenter, title);
+
+    const QRect valueRect(titleRect.left(), titleRect.bottom() + 1, titleRect.width(), qRound(22 * s));
+    painter.setFont(menuFont(17 * s, true));
+    painter.setPen(k_TextColor);
+    drawFittedText(painter, valueRect, Qt::AlignLeft | Qt::AlignVCenter, value);
+
+    const QRectF plot(rect.left() + inset, valueRect.bottom() + qRound(6 * s),
+                      rect.width() - 2 * inset, rect.bottom() - qRound(8 * s) - (valueRect.bottom() + qRound(6 * s)));
+    if (samples.size() < 2 || plot.height() < 4) {
+        // A flat baseline until there is something to plot
+        painter.setPen(QPen(k_TrackColor, 1));
+        painter.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()));
+        return;
+    }
+
+    float top = minimumTop;
+    for (float sample : samples) {
+        top = qMax(top, sample);
+    }
+
+    // The newest sample sits at the right edge, a full history spans the whole width
+    const int capacity = 60;
+    const double step = plot.width() / (capacity - 1);
+    const double startX = plot.right() - (samples.size() - 1) * step;
+
+    QPainterPath line;
+    for (int i = 0; i < samples.size(); i++) {
+        QPointF point(startX + i * step, plot.bottom() - qBound(0.0f, samples[i] / top, 1.0f) * plot.height());
+        if (i == 0) {
+            line.moveTo(point);
+        }
+        else {
+            line.lineTo(point);
+        }
+    }
+
+    QPainterPath area = line;
+    area.lineTo(plot.right(), plot.bottom());
+    area.lineTo(startX, plot.bottom());
+    area.closeSubpath();
+
+    QColor fill = color;
+    fill.setAlpha(0x38);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fill);
+    painter.drawPath(area);
+
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(color, qMax(1.0, 1.6 * s), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPath(line);
+
+    // Scale of the chart, in its top right corner
+    painter.setFont(menuFont(10 * s));
+    painter.setPen(k_DisabledTextColor);
+    painter.drawText(QRectF(plot.left(), titleRect.top(), plot.width(), titleRect.height()),
+                     Qt::AlignRight | Qt::AlignVCenter, QString::number(qRound(top)));
+}
+
 void StreamMenu::drawSliderRow(QPainter& painter, double s, const QRect& rowRect, const QRect& track,
                                const QString& title, const QString& value, const QVector<Option>& options,
                                int index, bool focused)
@@ -1570,7 +1645,6 @@ void StreamMenu::render()
         ":/res/thermostat.svg",
         ":/res/tune.svg",
         ":/res/volume_up.svg",
-        ":/res/speed.svg",
         ":/res/logout.svg",
         ":/res/stop_FILL1_wght700_GRAD200_opsz48.svg",
     };
@@ -1613,6 +1687,28 @@ void StreamMenu::render()
         const int textLeft = iconRect.right() + 1 + qRound(7 * s);
         drawFittedText(painter, QRect(textLeft, chip.top(), chip.right() + 1 - chipInset - textLeft, chip.height()),
                        Qt::AlignLeft | Qt::AlignVCenter, itemLabel(item));
+    }
+
+    // Statistics
+    drawGraph(painter, s, m_Layout.graphs[GraphFps], tr("Images par seconde"),
+              tr("%1 FPS").arg(qRound(m_LiveStats.renderedFps)), m_LiveStats.fpsHistory,
+              QColor(0x4A, 0xDE, 0x80), (float)m_LiveStats.fps);
+    drawGraph(painter, s, m_Layout.graphs[GraphPing], tr("Latence réseau"),
+              tr("%1 ms").arg(m_LiveStats.rttMs), m_LiveStats.rttHistory,
+              QColor(0xF5, 0xC5, 0x42), 20);
+    drawGraph(painter, s, m_Layout.graphs[GraphBitrate], tr("Débit"),
+              tr("%1 Mbit/s").arg(m_LiveStats.videoMbps, 0, 'f', 1), m_LiveStats.mbpsHistory,
+              QColor(0x5B, 0xA8, 0xF5), 10);
+    drawGraph(painter, s, m_Layout.graphs[GraphLoss], tr("Images perdues"),
+              tr("%1 %").arg(m_LiveStats.lossPercent, 0, 'f', 1), m_LiveStats.lossHistory,
+              QColor(0xF8, 0x71, 0x71), 5);
+    if (m_LiveStats.pcAvailable) {
+        drawGraph(painter, s, m_Layout.graphs[GraphGpuTemperature], tr("Température GPU"),
+                  m_LiveStats.pcValid ? tr("%1 °C").arg(m_LiveStats.gpuTemperatureC) : tr("—"),
+                  m_LiveStats.gpuTemperatureHistory, QColor(0xFB, 0x92, 0x3C), 90);
+        drawGraph(painter, s, m_Layout.graphs[GraphGpuPower], tr("Consommation GPU"),
+                  m_LiveStats.pcValid ? tr("%1 W").arg(qRound(m_LiveStats.gpuPowerW)) : tr("—"),
+                  m_LiveStats.gpuPowerHistory, QColor(0xA7, 0x8B, 0xFA), 200);
     }
 
     // Stream settings

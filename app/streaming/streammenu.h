@@ -53,6 +53,15 @@ public:
         double renderedFps;
         double videoMbps;
         int rttMs;
+        double lossPercent;
+
+        // One sample per second, oldest first
+        QVector<float> fpsHistory;
+        QVector<float> rttHistory;
+        QVector<float> mbpsHistory;
+        QVector<float> lossHistory;
+        QVector<float> gpuTemperatureHistory;
+        QVector<float> gpuPowerHistory;
         bool fullScreen;
         bool systemKeysCaptured;
         bool absoluteMouseMode;
@@ -78,6 +87,17 @@ public:
             return width == other.width && height == other.height &&
                    fps == other.fps && videoCodecConfig == other.videoCodecConfig;
         }
+    };
+
+    enum Graph
+    {
+        GraphFps,
+        GraphPing,
+        GraphBitrate,
+        GraphLoss,
+        GraphGpuTemperature,
+        GraphGpuPower,
+        GraphMax
     };
 
     enum SettingsRowMask : unsigned
@@ -145,7 +165,6 @@ private:
         ItemGpuProfile,
         ItemStreamSettings,
         ItemVolume,
-        ItemStatsOverlay,
         ItemQuitStream,
         ItemForceQuitApp,
         ItemMax
@@ -191,6 +210,7 @@ private:
         QSize size;
         QRect header;
         QRect tiles[ItemMax];
+        QRect graphs[GraphMax];
         QRect settingsPanel;
         QRect rows[RowMax];
         QRect tracks[RowVideoCodec + 1];
@@ -229,6 +249,8 @@ private:
     void drawSliderRow(QPainter& painter, double s, const QRect& rowRect, const QRect& track,
                        const QString& title, const QString& value, const QVector<Option>& options,
                        int index, bool focused);
+    void drawGraph(QPainter& painter, double s, const QRect& rect, const QString& title, const QString& value,
+                   const QVector<float>& samples, const QColor& color, float minimumTop);
     void drawIcon(QPainter& painter, const QString& resource, const QRect& rect, const QColor& color);
     QString acceptKeyName() const;
     QString backKeyName() const;

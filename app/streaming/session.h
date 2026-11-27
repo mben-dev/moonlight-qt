@@ -134,7 +134,7 @@ public:
     void openStreamMenu(bool fromGamepad);
 
     // Called by the video decoder about once per second
-    void updateLiveVideoStats(double renderedFps, double videoMbps, int rttMs);
+    void updateLiveVideoStats(double renderedFps, double videoMbps, int rttMs, double lossPercent);
 
 signals:
     void stageStarting(QString stage);
@@ -313,6 +313,29 @@ private:
     StreamMenu m_StreamMenu;
     PcControl m_PcControl;
     Uint32 m_StreamMenuStatsTicks;
+
+    // The last minute of a statistic, one sample per second
+    struct StatHistory
+    {
+        float samples[60];
+        int count;
+        int next;
+
+        void push(float value);
+        QVector<float> toVector() const;
+    };
+
+    // Filled by the decoder thread and read by the stream menu
+    SDL_SpinLock m_StatsLock;
+    StatHistory m_FpsHistory;
+    StatHistory m_RttHistory;
+    StatHistory m_MbpsHistory;
+    StatHistory m_LossHistory;
+    float m_LastLossPercent;
+
+    // Filled while the stream menu polls the PC
+    StatHistory m_GpuTemperatureHistory;
+    StatHistory m_GpuPowerHistory;
 
     // Written by the decoder thread, in tenths of FPS, kbps and milliseconds
     SDL_atomic_t m_LiveRenderedFps;

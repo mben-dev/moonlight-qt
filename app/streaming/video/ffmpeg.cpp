@@ -2143,7 +2143,9 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
         // The stream menu shows a summary of these
         Session::get()->updateLiveVideoStats(lastTwoWndStats.renderedFps, m_BwTracker.GetAverageMbps(),
-                                             lastTwoWndStats.lastRtt);
+                                             lastTwoWndStats.lastRtt,
+                                             lastTwoWndStats.totalFrames != 0 ?
+                                                 lastTwoWndStats.networkDroppedFrames * 100.0 / lastTwoWndStats.totalFrames : 0.0);
 
         // Update overlay stats if it's enabled
         if (Session::get()->getOverlayManager().isOverlayEnabled(Overlay::OverlayDebug)) {

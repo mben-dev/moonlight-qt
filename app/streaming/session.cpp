@@ -587,6 +587,14 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_DropAudioEndTime(0),
       m_StreamMenu(m_OverlayManager),
       m_StreamMenuStatsTicks(0),
+      m_StatsLock(0),
+      m_FpsHistory(),
+      m_RttHistory(),
+      m_MbpsHistory(),
+      m_LossHistory(),
+      m_LastLossPercent(0),
+      m_GpuTemperatureHistory(),
+      m_GpuPowerHistory(),
       m_StreamMenuRestoreCapture(false),
       m_RestartPreferences(nullptr),
       m_AppliedRows(0),
@@ -1810,11 +1818,39 @@ void Session::openStreamMenu(bool fromGamepad)
     m_StreamMenuStatsTicks = SDL_GetTicks();
 }
 
-void Session::updateLiveVideoStats(double renderedFps, double videoMbps, int rttMs)
+void Session::StatHistory::push(float value)
+{
+    samples[next] = value;
+    next = (next + 1) % (int)SDL_arraysize(samples);
+    count = SDL_min(count + 1, (int)SDL_arraysize(samples));
+}
+
+QVector<float> Session::StatHistory::toVector() const
+{
+    QVector<float> result;
+    result.reserve(count);
+
+    // Oldest first
+    int index = (next - count + (int)SDL_arraysize(samples)) % (int)SDL_arraysize(samples);
+    for (int i = 0; i < count; i++) {
+        result.append(samples[(index + i) % (int)SDL_arraysize(samples)]);
+    }
+    return result;
+}
+
+void Session::updateLiveVideoStats(double renderedFps, double videoMbps, int rttMs, double lossPercent)
 {
     SDL_AtomicSet(&m_LiveRenderedFps, qRound(renderedFps * 10));
     SDL_AtomicSet(&m_LiveVideoKbps, qRound(videoMbps * 1000));
     SDL_AtomicSet(&m_LiveRttMs, rttMs);
+
+    SDL_AtomicLock(&m_StatsLock);
+    m_FpsHistory.push((float)renderedFps);
+    m_RttHistory.push((float)rttMs);
+    m_MbpsHistory.push((float)videoMbps);
+    m_LossHistory.push((float)lossPercent);
+    m_LastLossPercent = (float)lossPercent;
+    SDL_AtomicUnlock(&m_StatsLock);
 }
 
 StreamMenu::LiveStats Session::getLiveStats()
@@ -1839,6 +1875,22 @@ StreamMenu::LiveStats Session::getLiveStats()
     stats.gpuTemperatureC = pc.gpuTemperatureC;
     stats.gpuPowerW = pc.gpuPowerW;
     stats.gpuFanPercent = pc.gpuFanPercent;
+
+    // This runs about once per second while the menu is open
+    if (pc.valid) {
+        m_GpuTemperatureHistory.push((float)pc.gpuTemperatureC);
+        m_GpuPowerHistory.push((float)pc.gpuPowerW);
+    }
+    stats.gpuTemperatureHistory = m_GpuTemperatureHistory.toVector();
+    stats.gpuPowerHistory = m_GpuPowerHistory.toVector();
+
+    SDL_AtomicLock(&m_StatsLock);
+    stats.lossPercent = m_LastLossPercent;
+    stats.fpsHistory = m_FpsHistory.toVector();
+    stats.rttHistory = m_RttHistory.toVector();
+    stats.mbpsHistory = m_MbpsHistory.toVector();
+    stats.lossHistory = m_LossHistory.toVector();
+    SDL_AtomicUnlock(&m_StatsLock);
     return stats;
 }
 
