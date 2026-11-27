@@ -35,10 +35,8 @@ static const QColor k_AccentFillColor(0x3B, 0x82, 0xF6, 0x48);
 static const QColor k_AccentFillSelectedColor(0x3B, 0x82, 0xF6, 0x78);
 static const QColor k_AccentBorderColor(0x60, 0xA5, 0xFA, 0xC0);
 static const QColor k_AccentTextColor(0xBF, 0xDB, 0xFE);
-static const QColor k_RowFocusColor(0xFF, 0xFF, 0xFF, 0x12);
 static const QColor k_TrackColor(0xFF, 0xFF, 0xFF, 0x38);
 static const QColor k_TrackFillColor(0x60, 0xA5, 0xFA);
-static const QColor k_TickColor(0xFF, 0xFF, 0xFF, 0x60);
 static const QColor k_TextColor(0xFF, 0xFF, 0xFF);
 static const QColor k_SecondaryTextColor(0xC4, 0xC9, 0xD1);
 static const QColor k_DisabledTextColor(0x7A, 0x80, 0x8A);
@@ -172,6 +170,8 @@ StreamMenu::StreamMenu(Overlay::OverlayManager& overlayManager)
       m_InitialIndex(),
       m_StickDirection(),
       m_LiveStats(),
+      m_Page(PageStream),
+      m_Focus(IdNone),
       m_PillAnchor(0.5, 0.0),
       m_PillVisible(false),
       m_PillHover(false),
@@ -193,6 +193,7 @@ void StreamMenu::open(SDL_Window* window, const StreamSettings& current, const S
     m_UsingGamepad = fromGamepad;
     m_SwapFaceButtons = swapFaceButtons;
     m_SelectedItem = ItemFullscreen;
+    m_Focus = IdNone;
     m_ForceQuitArmed = false;
     m_SettingsOpen = false;
     m_SettingsRow = RowResolution;
@@ -572,48 +573,6 @@ bool StreamMenu::canSaveSettings() const
     return false;
 }
 
-void StreamMenu::focusButtonRow()
-{
-    m_SettingsRow = RowApply;
-    m_SelectedButton = (hasSettingsChanges() || !canSaveSettings()) ? ButtonApply : ButtonSave;
-}
-
-StreamMenu::Action StreamMenu::activateButton()
-{
-    if (m_SelectedButton == ButtonApply && hasSettingsChanges()) {
-        return Action::ApplySettings;
-    }
-    else if (m_SelectedButton == ButtonSave && canSaveSettings()) {
-        return Action::SaveSettings;
-    }
-
-    // Disabled buttons do nothing
-    return Action::None;
-}
-
-void StreamMenu::setSelectedItem(int item)
-{
-    if (item == m_SelectedItem) {
-        return;
-    }
-
-    m_SelectedItem = item;
-
-    // Moving away disarms force quit and collapses the settings
-    m_ForceQuitArmed = false;
-    if (item != ItemStreamSettings) {
-        m_SettingsOpen = false;
-    }
-    if (item != ItemVolume) {
-        m_VolumeOpen = false;
-    }
-}
-
-void StreamMenu::adjustRow(int row, int delta)
-{
-    m_OptionIndex[row] = qBound(0, m_OptionIndex[row] + delta, (int)m_Options[row].size() - 1);
-}
-
 StreamMenu::Action StreamMenu::adjustVolume(int delta)
 {
     return setVolumeIndex(m_VolumeIndex + delta);
@@ -629,156 +588,6 @@ StreamMenu::Action StreamMenu::setVolumeIndex(int index)
     // The volume changes right away, the Session redraws the menu
     m_VolumeIndex = index;
     return Action::SetVolume;
-}
-
-StreamMenu::Action StreamMenu::activateItem(MenuItem item)
-{
-    switch (item) {
-    case ItemQuitStream:
-        return Action::QuitStream;
-
-    case ItemReleaseMouse:
-        return Action::ReleaseMouse;
-
-    case ItemFullscreen:
-        return Action::ToggleFullscreen;
-
-    case ItemSystemKeys:
-        return Action::ToggleSystemKeys;
-
-    case ItemMouseMode:
-        return Action::ToggleMouseMode;
-
-    case ItemGpuProfile:
-        return m_LiveStats.pcAvailable ? Action::CycleGpuProfile : Action::None;
-
-    case ItemStreamSettings:
-        m_SettingsOpen = !m_SettingsOpen;
-        m_SettingsRow = RowResolution;
-        return Action::None;
-
-    case ItemVolume:
-        m_VolumeOpen = !m_VolumeOpen;
-        return Action::None;
-
-    case ItemForceQuitApp:
-        // Require a second confirmation before quitting the app
-        if (m_ForceQuitArmed) {
-            return Action::ForceQuitApp;
-        }
-        m_ForceQuitArmed = true;
-        return Action::None;
-
-    default:
-        Q_UNREACHABLE();
-    }
-
-    return Action::None;
-}
-
-StreamMenu::Action StreamMenu::navigate(Nav nav)
-{
-    Action action = Action::None;
-
-    if (m_VolumeOpen) {
-        switch (nav) {
-        case NavLeft:
-            action = adjustVolume(-1);
-            break;
-        case NavRight:
-            action = adjustVolume(1);
-            break;
-        case NavDown:
-        case NavNext:
-            break;
-        case NavUp:
-        case NavPrev:
-        case NavAccept:
-        case NavBack:
-            m_VolumeOpen = false;
-            break;
-        }
-    }
-    else if (!m_SettingsOpen) {
-        switch (nav) {
-        case NavLeft:
-        case NavPrev:
-            setSelectedItem((m_SelectedItem + ItemMax - 1) % ItemMax);
-            break;
-        case NavRight:
-        case NavNext:
-            setSelectedItem((m_SelectedItem + 1) % ItemMax);
-            break;
-        case NavUp:
-            break;
-        case NavDown:
-            if (m_SelectedItem == ItemStreamSettings || m_SelectedItem == ItemVolume) {
-                action = activateItem((MenuItem)m_SelectedItem);
-            }
-            break;
-        case NavAccept:
-            action = activateItem((MenuItem)m_SelectedItem);
-            break;
-        case NavBack:
-            action = Action::Close;
-            break;
-        }
-    }
-    else {
-        // Tab moves through the buttons before leaving the button row
-        if (nav == NavNext && m_SettingsRow == RowApply && m_SelectedButton == ButtonApply) {
-            nav = NavRight;
-        }
-        else if (nav == NavPrev && m_SettingsRow == RowApply && m_SelectedButton == ButtonSave) {
-            nav = NavLeft;
-        }
-
-        switch (nav) {
-        case NavUp:
-        case NavPrev:
-            if (m_SettingsRow == RowResolution) {
-                m_SettingsOpen = false;
-            }
-            else {
-                m_SettingsRow--;
-            }
-            break;
-        case NavDown:
-        case NavNext:
-            if (m_SettingsRow == RowVideoCodec) {
-                focusButtonRow();
-            }
-            else if (m_SettingsRow < RowVideoCodec) {
-                m_SettingsRow++;
-            }
-            break;
-        case NavLeft:
-        case NavRight:
-            if (m_SettingsRow == RowApply) {
-                m_SelectedButton = nav == NavLeft ? ButtonApply : ButtonSave;
-            }
-            else {
-                adjustRow(m_SettingsRow, nav == NavLeft ? -1 : 1);
-            }
-            break;
-        case NavAccept:
-            if (m_SettingsRow == RowApply) {
-                action = activateButton();
-            }
-            else {
-                focusButtonRow();
-            }
-            break;
-        case NavBack:
-            m_SettingsOpen = false;
-            break;
-        }
-    }
-
-    if (action == Action::None) {
-        render();
-    }
-    return action;
 }
 
 QPoint StreamMenu::windowToDrawable(int x, int y) const
@@ -801,156 +610,128 @@ QPoint StreamMenu::windowToSurface(int x, int y) const
     return windowToDrawable(x, y) - m_Origin;
 }
 
-int StreamMenu::trackIndexAt(const QRect& track, int count, int x)
-{
-    if (count <= 1 || track.width() <= 0) {
-        return 0;
-    }
+// Base size of the menu window, before scaling
+#define MENU_WIDTH 1180
+#define MENU_HEIGHT 700
 
-    double position = (double)(x - track.left()) / track.width();
-    return qBound(0, (int)qRound(position * (count - 1)), count - 1);
+static const char* const k_ProfileNames[] = { "silent", "balanced", "performance" };
+
+QString StreamMenu::getRequestedProfile() const
+{
+    return m_RequestedProfile;
 }
 
-bool StreamMenu::handleMouseEvent(const SDL_Event& event, Action& action)
+double StreamMenu::scale() const
 {
-    switch (event.type) {
-    case SDL_MOUSEMOTION:
-    {
-        QPoint pos = windowToSurface(event.motion.x, event.motion.y);
+    int width, height;
+    getDrawableSize(m_Window, &width, &height);
+    double s = qBound(0.6, SDL_min(height / 900.0, width / 1500.0), 3.0);
 
-        if (m_DraggingVolume) {
-            action = setVolumeIndex(trackIndexAt(m_Layout.volumeTrack, m_VolumeOptions.size(), pos.x()));
-            return true;
-        }
+    // Shrink the window in small stream windows, so it always fits
+    double fit = SDL_min((double)(width - 2 * MENU_FIT_MARGIN) / MENU_WIDTH,
+                         (double)(height - 2 * MENU_FIT_MARGIN) / MENU_HEIGHT);
+    return qMax(MENU_MIN_SCALE, SDL_min(s, fit));
+}
 
-        if (m_DraggingRow >= 0) {
-            int index = trackIndexAt(m_Layout.tracks[m_DraggingRow], m_Options[m_DraggingRow].size(), pos.x());
-            if (index != m_OptionIndex[m_DraggingRow]) {
-                m_OptionIndex[m_DraggingRow] = index;
-                render();
-            }
-            return true;
-        }
+void StreamMenu::addElement(int id, const QRect& rect)
+{
+    m_Elements.append({ id, rect });
+}
 
-        bool changed = false;
-        if (m_SettingsOpen) {
-            // Hovering a row focuses it, without collapsing the settings
-            for (int row = 0; row <= RowVideoCodec; row++) {
-                if (m_Layout.rows[row].contains(pos) && m_SettingsRow != row) {
-                    m_SettingsRow = row;
-                    changed = true;
-                }
-            }
-            for (int button = 0; button < ButtonMax; button++) {
-                if (m_Layout.buttons[button].contains(pos) &&
-                        (m_SettingsRow != RowApply || m_SelectedButton != button)) {
-                    m_SettingsRow = RowApply;
-                    m_SelectedButton = button;
-                    changed = true;
-                }
-            }
+int StreamMenu::elementAt(const QPoint& pos) const
+{
+    for (int i = m_Elements.size() - 1; i >= 0; i--) {
+        if (m_Elements[i].rect.contains(pos)) {
+            return m_Elements[i].id;
         }
-        else {
-            for (int item = 0; item < ItemMax; item++) {
-                if (m_Layout.tiles[item].contains(pos) && m_SelectedItem != item) {
-                    setSelectedItem(item);
-                    changed = true;
-                }
-            }
-        }
+    }
+    return IdNone;
+}
 
-        if (changed) {
-            render();
-        }
-        return true;
+void StreamMenu::moveFocus(int delta)
+{
+    if (m_Elements.isEmpty()) {
+        return;
     }
 
-    case SDL_MOUSEBUTTONDOWN:
-    {
-        QPoint pos = windowToSurface(event.button.x, event.button.y);
-
-        if (event.button.button == SDL_BUTTON_RIGHT) {
-            action = navigate(NavBack);
-            return true;
+    int index = -1;
+    for (int i = 0; i < m_Elements.size(); i++) {
+        if (m_Elements[i].id == m_Focus) {
+            index = i;
+            break;
         }
-        else if (event.button.button != SDL_BUTTON_LEFT) {
-            return true;
-        }
-
-        for (int item = 0; item < ItemMax; item++) {
-            if (m_Layout.tiles[item].contains(pos)) {
-                setSelectedItem(item);
-                action = activateItem((MenuItem)item);
-                if (action == Action::None) {
-                    render();
-                }
-                return true;
-            }
-        }
-
-        if (m_SettingsOpen) {
-            for (int row = 0; row <= RowVideoCodec; row++) {
-                if (m_Layout.rows[row].contains(pos)) {
-                    m_SettingsRow = row;
-
-                    // Only the slider area below the title changes the value
-                    if (pos.y() >= m_Layout.tracks[row].top() - qRound(16 * scale())) {
-                        m_DraggingRow = row;
-                        m_OptionIndex[row] = trackIndexAt(m_Layout.tracks[row], m_Options[row].size(), pos.x());
-                    }
-                    render();
-                    return true;
-                }
-            }
-
-            for (int button = 0; button < ButtonMax; button++) {
-                if (m_Layout.buttons[button].contains(pos)) {
-                    m_SettingsRow = RowApply;
-                    m_SelectedButton = button;
-                    action = navigate(NavAccept);
-                    return true;
-                }
-            }
-
-            // Clicks between the buttons do nothing
-            if (m_Layout.rows[RowApply].contains(pos)) {
-                return true;
-            }
-        }
-
-        if (m_VolumeOpen && m_Layout.volumeRow.contains(pos)) {
-            // Only the slider area below the title changes the value
-            if (pos.y() >= m_Layout.volumeTrack.top() - qRound(16 * scale())) {
-                m_DraggingVolume = true;
-                action = setVolumeIndex(trackIndexAt(m_Layout.volumeTrack, m_VolumeOptions.size(), pos.x()));
-            }
-            return true;
-        }
-
-        // Clicking outside of the menu closes it
-        if (!QRect(QPoint(0, 0), m_Layout.size).contains(pos)) {
-            action = Action::Close;
-        }
-        return true;
     }
 
-    case SDL_MOUSEBUTTONUP:
-        m_DraggingRow = -1;
-        m_DraggingVolume = false;
-        return true;
-
-    case SDL_MOUSEWHEEL:
-        if (m_VolumeOpen && event.wheel.y != 0) {
-            action = adjustVolume(event.wheel.y > 0 ? 1 : -1);
-        }
-        else if (m_SettingsOpen && m_SettingsRow != RowApply && event.wheel.y != 0) {
-            adjustRow(m_SettingsRow, event.wheel.y > 0 ? 1 : -1);
-            render();
-        }
-        return true;
+    if (index < 0) {
+        index = delta > 0 ? 0 : m_Elements.size() - 1;
+    }
+    else {
+        index = (index + delta + m_Elements.size()) % m_Elements.size();
     }
 
-    return false;
+    m_Focus = m_Elements[index].id;
+    m_ForceQuitArmed = false;
+}
+
+StreamMenu::Action StreamMenu::activate(int id)
+{
+    if (id != IdForceQuit) {
+        m_ForceQuitArmed = false;
+    }
+
+    switch (id) {
+    case IdClose:
+        return Action::Close;
+    case IdFullscreen:
+        return Action::ToggleFullscreen;
+    case IdReleaseMouse:
+    case IdReleaseMouseRow:
+        return Action::ReleaseMouse;
+    case IdDisconnect:
+        return Action::QuitStream;
+    case IdApply:
+        return hasSettingsChanges() ? Action::ApplySettings : Action::None;
+    case IdSave:
+        return canSaveSettings() ? Action::SaveSettings : Action::None;
+    case IdMouseGame:
+        return m_LiveStats.absoluteMouseMode ? Action::ToggleMouseMode : Action::None;
+    case IdMouseDesktop:
+        return m_LiveStats.absoluteMouseMode ? Action::None : Action::ToggleMouseMode;
+    case IdSystemKeys:
+        return Action::ToggleSystemKeys;
+    case IdForceQuit:
+        // Require a second confirmation before quitting the app
+        if (m_ForceQuitArmed) {
+            return Action::ForceQuitApp;
+        }
+        m_ForceQuitArmed = true;
+        return Action::None;
+    default:
+        break;
+    }
+
+    if (id >= IdNav && id < IdNav + PageMax) {
+        m_Page = id - IdNav;
+        return Action::None;
+    }
+
+    if (id >= IdProfile && id < IdProfile + (int)SDL_arraysize(k_ProfileNames)) {
+        if (!m_LiveStats.pcAvailable) {
+            return Action::None;
+        }
+        m_RequestedProfile = k_ProfileNames[id - IdProfile];
+        return Action::SetGpuProfile;
+    }
+
+    if (id >= IdOption) {
+        int row = (id - IdOption) / 20;
+        int index = (id - IdOption) % 20;
+        if (row <= RowVideoCodec && index < m_Options[row].size()) {
+            m_OptionIndex[row] = index;
+        }
+    }
+
+    return Action::None;
 }
 
 bool StreamMenu::handleEvent(const SDL_Event& event, Action& action)
@@ -961,8 +742,6 @@ bool StreamMenu::handleEvent(const SDL_Event& event, Action& action)
         return false;
     }
 
-    bool wasUsingGamepad = m_UsingGamepad;
-
     switch (event.type) {
     case SDL_KEYDOWN:
     {
@@ -971,7 +750,6 @@ bool StreamMenu::handleEvent(const SDL_Event& event, Action& action)
         if (isMenuShortcut(keysym)) {
             // The shortcut that opened the menu closes it again, but holding
             // it must not close the menu it just opened
-            m_UsingGamepad = false;
             if (!event.key.repeat) {
                 action = Action::Close;
             }
@@ -982,41 +760,52 @@ bool StreamMenu::handleEvent(const SDL_Event& event, Action& action)
             return false;
         }
 
-        m_UsingGamepad = false;
-
         switch (keysym.sym) {
-        case SDLK_LEFT:
-            action = navigate(NavLeft);
-            break;
-        case SDLK_RIGHT:
-            action = navigate(NavRight);
-            break;
-        case SDLK_UP:
-            action = navigate(NavUp);
+        case SDLK_TAB:
+            moveFocus((keysym.mod & KMOD_SHIFT) ? -1 : 1);
             break;
         case SDLK_DOWN:
-            action = navigate(NavDown);
+            moveFocus(1);
             break;
-        case SDLK_TAB:
-            action = navigate((keysym.mod & KMOD_SHIFT) ? NavPrev : NavNext);
+        case SDLK_UP:
+            moveFocus(-1);
+            break;
+        case SDLK_RIGHT:
+            if (m_Focus == IdVolume) {
+                action = adjustVolume(1);
+            }
+            else {
+                moveFocus(1);
+            }
+            break;
+        case SDLK_LEFT:
+            if (m_Focus == IdVolume) {
+                action = adjustVolume(-1);
+            }
+            else {
+                moveFocus(-1);
+            }
             break;
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
         case SDLK_SPACE:
-            if (!event.key.repeat) {
-                action = navigate(NavAccept);
+            if (!event.key.repeat && m_Focus != IdNone) {
+                action = activate(m_Focus);
             }
             break;
         case SDLK_ESCAPE:
-        case SDLK_BACKSPACE:
             if (!event.key.repeat) {
-                action = navigate(NavBack);
+                action = Action::Close;
             }
             break;
         default:
             break;
         }
-        break;
+
+        if (action == Action::None) {
+            render();
+        }
+        return true;
     }
 
     case SDL_KEYUP:
@@ -1031,278 +820,88 @@ bool StreamMenu::handleEvent(const SDL_Event& event, Action& action)
         return true;
 
     case SDL_MOUSEMOTION:
-    case SDL_MOUSEBUTTONDOWN:
-    case SDL_MOUSEBUTTONUP:
-    case SDL_MOUSEWHEEL:
-        m_UsingGamepad = false;
-        if (!handleMouseEvent(event, action)) {
-            return false;
-        }
-        break;
-
-    case SDL_FINGERDOWN:
-    case SDL_FINGERMOTION:
-    case SDL_FINGERUP:
-        // SDL synthesizes mouse events from touches, which we use instead
-        return true;
-
-    case SDL_CONTROLLERBUTTONDOWN:
     {
-        m_UsingGamepad = true;
+        QPoint pos = windowToSurface(event.motion.x, event.motion.y);
 
-        Uint8 button = event.cbutton.button;
-        if (m_SwapFaceButtons) {
-            if (button == SDL_CONTROLLER_BUTTON_A) {
-                button = SDL_CONTROLLER_BUTTON_B;
-            }
-            else if (button == SDL_CONTROLLER_BUTTON_B) {
-                button = SDL_CONTROLLER_BUTTON_A;
-            }
-        }
-
-        switch (button) {
-        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-            action = navigate(NavLeft);
-            break;
-        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-            action = navigate(NavRight);
-            break;
-        case SDL_CONTROLLER_BUTTON_DPAD_UP:
-            action = navigate(NavUp);
-            break;
-        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-            action = navigate(NavDown);
-            break;
-        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-            action = navigate(NavPrev);
-            break;
-        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-            action = navigate(NavNext);
-            break;
-        case SDL_CONTROLLER_BUTTON_A:
-            action = navigate(NavAccept);
-            break;
-        case SDL_CONTROLLER_BUTTON_B:
-            action = navigate(NavBack);
-            break;
-        case SDL_CONTROLLER_BUTTON_START:
-            action = Action::Close;
-            break;
-        default:
-            break;
-        }
-        break;
-    }
-
-    case SDL_CONTROLLERBUTTONUP:
-        // Let the input handler see button releases to keep its gamepad state in sync
-        return false;
-
-    case SDL_CONTROLLERAXISMOTION:
-    {
-        int axis;
-        if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) {
-            axis = 0;
-        }
-        else if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
-            axis = 1;
-        }
-        else {
+        if (m_DraggingVolume) {
+            action = setVolumeIndex(trackIndexAt(m_Layout.volumeTrack, m_VolumeOptions.size(), pos.x()));
             return true;
         }
 
-        int direction = event.caxis.value > STICK_NAV_THRESHOLD ? 1 :
-                        event.caxis.value < -STICK_NAV_THRESHOLD ? -1 : 0;
-        if (direction != m_StickDirection[axis]) {
-            m_StickDirection[axis] = direction;
-            if (direction != 0) {
-                m_UsingGamepad = true;
-                if (axis == 0) {
-                    action = navigate(direction < 0 ? NavLeft : NavRight);
-                }
-                else {
-                    action = navigate(direction < 0 ? NavUp : NavDown);
-                }
-            }
+        int hovered = elementAt(pos);
+        if (hovered != IdNone && hovered != m_Focus) {
+            m_Focus = hovered;
+            m_ForceQuitArmed = false;
+            render();
         }
         return true;
     }
 
-#if SDL_VERSION_ATLEAST(2, 0, 14)
-    case SDL_CONTROLLERSENSORUPDATE:
-    case SDL_CONTROLLERTOUCHPADDOWN:
-    case SDL_CONTROLLERTOUCHPADUP:
-    case SDL_CONTROLLERTOUCHPADMOTION:
-        return true;
-#endif
-
-    default:
-        return false;
-    }
-
-    // Update the hints if the input device changed
-    if (m_Open && action == Action::None && wasUsingGamepad != m_UsingGamepad) {
-        render();
-    }
-
-    return true;
-}
-
-double StreamMenu::scale() const
-{
-    int width, height;
-    getDrawableSize(m_Window, &width, &height);
-    double s = qBound(0.8, SDL_min(height / 1000.0, width / 1600.0), 3.0);
-
-    // Shrink the menu below the usual minimum in small windows, so it always fits
-    // inside the drawable with expanded settings. The margin also absorbs rounding.
-    const QSize baseSize = computeLayout(1.0, true, false).size;
-    double fit = SDL_min((double)(width - 2 * MENU_FIT_MARGIN) / baseSize.width(),
-                         (double)(height - 2 * MENU_FIT_MARGIN) / baseSize.height());
-    return qMax(MENU_MIN_SCALE, SDL_min(s, fit));
-}
-
-StreamMenu::Layout StreamMenu::computeLayout(double s, bool settingsOpen, bool volumeOpen) const
-{
-    Layout layout = {};
-
-    const int padding = qRound(10 * s);
-    const int gap = qRound(6 * s);
-    const int chipHeight = qRound(34 * s);
-    const int chipInset = qRound(11 * s);
-    const int iconSize = qRound(18 * s);
-    const int iconGap = qRound(7 * s);
-
-    int y = padding;
-    const int headerHeight = qRound(22 * s);
-    const int chipsTop = y + headerHeight + gap;
-
-    // Chips are as wide as their label. Bold metrics, so focusing one doesn't resize it.
-    QFontMetricsF metrics(menuFont(13 * s, true));
-    int x = padding;
-    for (int item = 0; item < ItemMax; item++) {
-        int chipWidth = 2 * chipInset + iconSize + iconGap + qCeil(metrics.horizontalAdvance(itemLabel(item)));
-        layout.tiles[item] = QRect(x, chipsTop, chipWidth, chipHeight);
-        x += chipWidth + gap;
-    }
-    const int graphCount = m_LiveStats.pcAvailable ? (int)GraphMax : (int)GraphGpuTemperature;
-    const int width = qMax(x - gap + padding, 2 * padding + graphCount * qRound(150 * s) + (graphCount - 1) * gap);
-
-    // The two actions that end the session sit apart, at the right edge
-    const int shift = width - padding - (layout.tiles[ItemForceQuitApp].right() + 1);
-    layout.tiles[ItemQuitStream].translate(shift, 0);
-    layout.tiles[ItemForceQuitApp].translate(shift, 0);
-
-    layout.header = QRect(padding, y, width - 2 * padding, headerHeight);
-    y = chipsTop + chipHeight + gap;
-
-    // Statistics, always shown with the menu
-    const int graphHeight = qRound(118 * s);
-    const int graphWidth = (width - 2 * padding - (graphCount - 1) * gap) / graphCount;
-    for (int graph = 0; graph < graphCount; graph++) {
-        layout.graphs[graph] = QRect(padding + graph * (graphWidth + gap), y, graphWidth, graphHeight);
-    }
-    y += graphHeight + padding;
-
-    const int rowHeight = qRound(76 * s);
-    const int trackInset = qRound(24 * s);
-
-    if (settingsOpen) {
-        const int top = y;
-
-        y += gap;
-        for (int row = 0; row <= RowVideoCodec; row++) {
-            layout.rows[row] = QRect(padding, y, width - 2 * padding, rowHeight);
-            layout.tracks[row] = QRect(padding + trackInset, y + qRound(42 * s),
-                                       width - 2 * (padding + trackInset), qRound(4 * s));
-            y += rowHeight;
+    case SDL_MOUSEBUTTONDOWN:
+    {
+        if (event.button.button != SDL_BUTTON_LEFT) {
+            return true;
         }
 
-        y += gap;
-        layout.rows[RowApply] = QRect(padding, y, width - 2 * padding, qRound(40 * s));
-        const int buttonWidth = (layout.rows[RowApply].width() - gap) / 2;
-        layout.buttons[ButtonApply] = QRect(layout.rows[RowApply].left(), y, buttonWidth, layout.rows[RowApply].height());
-        layout.buttons[ButtonSave] = QRect(layout.rows[RowApply].right() + 1 - buttonWidth, y, buttonWidth, layout.rows[RowApply].height());
-        y += layout.rows[RowApply].height() + padding;
+        QPoint pos = windowToSurface(event.button.x, event.button.y);
 
-        layout.settingsPanel = QRect(0, top, width, y - top);
+        // Clicking outside of the menu closes it
+        if (!QRect(QPoint(0, 0), m_Layout.size).contains(pos)) {
+            action = Action::Close;
+            return true;
+        }
+
+        int id = elementAt(pos);
+        if (id == IdNone) {
+            return true;
+        }
+
+        m_Focus = id;
+        if (id == IdVolume) {
+            m_DraggingVolume = true;
+            action = setVolumeIndex(trackIndexAt(m_Layout.volumeTrack, m_VolumeOptions.size(), pos.x()));
+        }
+        else {
+            action = activate(id);
+        }
+
+        if (action == Action::None) {
+            render();
+        }
+        return true;
     }
-    else if (volumeOpen) {
-        const int top = y;
 
-        y += gap;
-        layout.volumeRow = QRect(padding, y, width - 2 * padding, rowHeight);
-        layout.volumeTrack = QRect(padding + trackInset, y + qRound(42 * s),
-                                   width - 2 * (padding + trackInset), qRound(4 * s));
-        y += rowHeight + padding;
+    case SDL_MOUSEBUTTONUP:
+        m_DraggingVolume = false;
+        return true;
 
-        layout.volumePanel = QRect(0, top, width, y - top);
+    case SDL_MOUSEWHEEL:
+        return true;
+
+    case SDL_CONTROLLERBUTTONDOWN:
+        // B, or A with swapped face buttons, closes the menu
+        if (event.cbutton.button == (m_SwapFaceButtons ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B)) {
+            action = Action::Close;
+        }
+        return true;
+
+    case SDL_CONTROLLERBUTTONUP:
+    case SDL_CONTROLLERAXISMOTION:
+        // Gamepads don't reach the host while the menu is open
+        return true;
     }
 
-    layout.footer = QRect(0, y, width, qRound(30 * s));
-    y += layout.footer.height();
-
-    layout.size = QSize(width, y);
-    return layout;
+    return false;
 }
 
-QString StreamMenu::acceptKeyName() const
+int StreamMenu::trackIndexAt(const QRect& track, int count, int x)
 {
-    // Swapped face buttons accept with the physical B button
-    if (m_UsingGamepad) {
-        return m_SwapFaceButtons ? QStringLiteral("B") : QStringLiteral("A");
+    if (count <= 1 || track.width() <= 0) {
+        return 0;
     }
-    return tr("Entrée");
-}
 
-QString StreamMenu::backKeyName() const
-{
-    if (m_UsingGamepad) {
-        return m_SwapFaceButtons ? QStringLiteral("A") : QStringLiteral("B");
-    }
-    return tr("Échap");
-}
-
-QString StreamMenu::itemLabel(int item) const
-{
-    switch (item) {
-    case ItemFullscreen:
-        return tr("Plein écran");
-    case ItemSystemKeys:
-        return tr("Touches Windows");
-    case ItemMouseMode:
-        return m_LiveStats.absoluteMouseMode ? tr("Souris : bureau") : tr("Souris : jeu");
-    case ItemReleaseMouse:
-        return tr("Libérer la souris");
-    case ItemGpuProfile:
-        return tr("Bruit : %1").arg(profileName());
-    case ItemStreamSettings:
-        return tr("Qualité");
-    case ItemVolume:
-        return tr("Volume %1 %").arg(getVolume());
-    case ItemQuitStream:
-        return tr("Déconnecter");
-    case ItemForceQuitApp:
-        return m_ForceQuitArmed ? tr("Confirmer") : tr("Fermer l'app");
-    default:
-        return QString();
-    }
-}
-
-bool StreamMenu::itemOn(int item) const
-{
-    switch (item) {
-    case ItemFullscreen:
-        return m_LiveStats.fullScreen;
-    case ItemSystemKeys:
-        return m_LiveStats.systemKeysCaptured;
-    case ItemStreamSettings:
-        return m_SettingsOpen;
-    case ItemVolume:
-        return m_VolumeOpen;
-    default:
-        return false;
-    }
+    double position = (double)(x - track.left()) / track.width();
+    return qBound(0, qRound(position * (count - 1)), count - 1);
 }
 
 QString StreamMenu::statusText() const
@@ -1318,35 +917,425 @@ QString StreamMenu::statusText() const
         codec = tr("H.264");
     }
     if (!codec.isEmpty() && (m_LiveStats.videoFormat & VIDEO_FORMAT_MASK_10BIT)) {
-        codec = tr("%1 10-bit").arg(codec);
+        codec = tr("%1 10 bits").arg(codec);
     }
 
     QStringList parts;
     parts.append(tr("Connecté"));
     parts.append(tr("%1×%2").arg(m_LiveStats.width).arg(m_LiveStats.height));
-
-    // Measured values are only known after the first stats window
-    if (m_LiveStats.renderedFps > 0) {
-        parts.append(tr("%1 FPS").arg(qRound(m_LiveStats.renderedFps)));
-    }
-    else {
-        parts.append(tr("%1 FPS").arg(m_LiveStats.fps));
-    }
     if (!codec.isEmpty()) {
         parts.append(codec);
     }
-    if (m_LiveStats.videoMbps > 0) {
-        parts.append(tr("%1 / %2 Mbit/s").arg(m_LiveStats.videoMbps, 0, 'f', 1)
-                                       .arg(m_LiveStats.configuredBitrateKbps / 1000.0, 0, 'f', 0));
-    }
-    else {
-        parts.append(tr("%1 Mbit/s").arg(m_LiveStats.configuredBitrateKbps / 1000.0, 0, 'f', 0));
-    }
-    if (m_LiveStats.rttMs > 0) {
-        parts.append(tr("Ping %1 ms").arg(m_LiveStats.rttMs));
+    parts.append(tr("%1 Mbit/s max").arg(m_LiveStats.configuredBitrateKbps / 1000.0, 0, 'f', 0));
+    return parts.join(QStringLiteral("  ·  "));
+}
+
+void StreamMenu::render()
+{
+    if (!m_Open || m_Window == nullptr) {
+        return;
     }
 
-    return parts.join(QStringLiteral("   ·   "));
+    const double s = scale();
+    auto px = [s](double value) { return qRound(value * s); };
+
+    m_Layout = {};
+    m_Layout.size = QSize(px(MENU_WIDTH), px(MENU_HEIGHT));
+    m_Elements.clear();
+
+    QImage image(m_Layout.size, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+
+    const int width = m_Layout.size.width();
+    const int height = m_Layout.size.height();
+    const int headerHeight = px(68);
+    const int navWidth = px(200);
+    const int statsWidth = px(308);
+    const int pad = px(24);
+    const double controlRadius = 8 * s;
+
+    // Window
+    painter.setPen(QPen(k_BorderColor, 1));
+    painter.setBrush(k_PanelColor);
+    painter.drawRoundedRect(QRectF(0.5, 0.5, width - 1, height - 1), 16 * s, 16 * s);
+
+    // A button with an optional icon. Returns nothing, registers itself for clicks.
+    auto button = [&](int id, const char* icon, const QString& label, const QRect& rect, bool on, bool danger, bool enabled) {
+        const bool focused = m_Focus == id && enabled;
+        QColor fill = focused ? k_SelectedColor : k_TileColor;
+        QColor text = enabled ? (focused ? k_TextColor : k_SecondaryTextColor) : k_DisabledTextColor;
+        QPen outline = Qt::NoPen;
+        if (danger && id == IdForceQuit && m_ForceQuitArmed) {
+            fill = k_DangerColor;
+            text = k_TextColor;
+        }
+        else if (danger) {
+            text = k_DangerTextColor;
+        }
+        else if (on) {
+            fill = focused ? k_AccentFillSelectedColor : k_AccentFillColor;
+            text = k_AccentTextColor;
+            outline = QPen(k_AccentBorderColor, 1);
+        }
+
+        painter.setPen(outline);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), controlRadius, controlRadius);
+
+        painter.setFont(menuFont(13 * s, focused));
+        painter.setPen(text);
+        if (icon != nullptr) {
+            const int iconSize = px(18);
+            const int inset = px(12);
+            QRect iconRect(rect.left() + inset, rect.center().y() - iconSize / 2 + 1, iconSize, iconSize);
+            drawIcon(painter, icon, iconRect, text);
+            drawFittedText(painter, QRect(iconRect.right() + px(8), rect.top(), rect.right() - inset - iconRect.right() - px(8), rect.height()),
+                           Qt::AlignLeft | Qt::AlignVCenter, label);
+        }
+        else {
+            drawFittedText(painter, rect.adjusted(px(8), 0, -px(8), 0), Qt::AlignCenter, label);
+        }
+
+        if (enabled) {
+            addElement(id, rect);
+        }
+    };
+
+    auto buttonWidth = [&](const QString& label, bool hasIcon) {
+        QFontMetricsF metrics(menuFont(13 * s, true));
+        return px(24) + (hasIcon ? px(26) : 0) + qCeil(metrics.horizontalAdvance(label));
+    };
+
+    // Header
+    painter.setFont(menuFont(18 * s, true));
+    painter.setPen(k_TextColor);
+    painter.drawText(QRect(pad, 0, px(150), headerHeight), Qt::AlignLeft | Qt::AlignVCenter, tr("HomeStream"));
+    painter.setFont(menuFont(12.5 * s));
+    painter.setPen(k_SecondaryTextColor);
+
+    {
+        const QString fullscreenLabel = m_LiveStats.fullScreen ? tr("Plein écran") : tr("Fenêtré");
+        const int buttonHeight = px(36);
+        const int top = (headerHeight - buttonHeight) / 2;
+        const int gap = px(8);
+        const int closeWidth = buttonWidth(tr("Fermer"), false);
+        const int disconnectWidth = buttonWidth(tr("Déconnecter"), true);
+        const int releaseWidth = buttonWidth(tr("Libérer la souris"), true);
+        const int fullscreenWidth = buttonWidth(fullscreenLabel, true);
+
+        int x = width - pad - closeWidth - gap - disconnectWidth - gap - releaseWidth - gap - fullscreenWidth;
+        drawFittedText(painter, QRect(pad + px(130), 0, x - pad - px(146), headerHeight),
+                       Qt::AlignLeft | Qt::AlignVCenter, statusText());
+
+        button(IdFullscreen, ":/res/fullscreen.svg", fullscreenLabel, QRect(x, top, fullscreenWidth, buttonHeight),
+               m_LiveStats.fullScreen, false, true);
+        x += fullscreenWidth + gap;
+        button(IdReleaseMouse, ":/res/mouse.svg", tr("Libérer la souris"), QRect(x, top, releaseWidth, buttonHeight), false, false, true);
+        x += releaseWidth + gap;
+        button(IdDisconnect, ":/res/logout.svg", tr("Déconnecter"), QRect(x, top, disconnectWidth, buttonHeight), false, true, true);
+        x += disconnectWidth + gap;
+        button(IdClose, nullptr, tr("Fermer"), QRect(x, top, closeWidth, buttonHeight), false, false, true);
+    }
+
+    painter.setPen(QPen(k_BorderColor, 1));
+    painter.drawLine(1, headerHeight, width - 2, headerHeight);
+    painter.drawLine(navWidth, headerHeight, navWidth, height - 2);
+    painter.drawLine(width - statsWidth, headerHeight, width - statsWidth, height - 2);
+
+    // Navigation
+    {
+        static const char* const k_NavIcons[PageMax] = {
+            ":/res/desktop_windows-48px.svg",
+            ":/res/keyboard.svg",
+            ":/res/thermostat.svg",
+        };
+        const QString navLabels[PageMax] = {
+            tr("Stream"),
+            tr("Contrôles"),
+            tr("PC distant"),
+        };
+
+        int y = headerHeight + px(18);
+        for (int page = 0; page < PageMax; page++) {
+            const QRect rect(px(12), y, navWidth - px(24), px(44));
+            const bool selected = page == m_Page;
+            const bool focused = m_Focus == IdNav + page;
+
+            if (selected || focused) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(selected ? k_AccentFillColor : k_TileColor);
+                painter.drawRoundedRect(QRectF(rect), controlRadius, controlRadius);
+            }
+
+            const QColor color = selected ? k_TextColor : k_SecondaryTextColor;
+            const int iconSize = px(20);
+            QRect iconRect(rect.left() + px(12), rect.center().y() - iconSize / 2 + 1, iconSize, iconSize);
+            drawIcon(painter, k_NavIcons[page], iconRect, color);
+            painter.setFont(menuFont(14 * s, selected));
+            painter.setPen(color);
+            drawFittedText(painter, QRect(iconRect.right() + px(12), rect.top(), rect.right() - iconRect.right() - px(20), rect.height()),
+                           Qt::AlignLeft | Qt::AlignVCenter, navLabels[page]);
+
+            addElement(IdNav + page, rect);
+            y += rect.height() + px(4);
+        }
+
+        painter.setFont(menuFont(11.5 * s));
+        painter.setPen(k_DisabledTextColor);
+        painter.drawText(QRect(px(24), height - px(44), navWidth - px(36), px(28)), Qt::AlignLeft | Qt::AlignVCenter,
+#ifdef Q_OS_DARWIN
+                         tr("⌥⌘O ou Échap pour fermer"));
+#else
+                         tr("Échap pour fermer"));
+#endif
+    }
+
+    // Content
+    const int contentLeft = navWidth + px(30);
+    const int contentWidth = width - statsWidth - navWidth - px(60);
+    int y = headerHeight + px(22);
+
+    auto pageTitle = [&](const QString& text) {
+        painter.setFont(menuFont(21 * s, true));
+        painter.setPen(k_TextColor);
+        painter.drawText(QRect(contentLeft, y, contentWidth, px(30)), Qt::AlignLeft | Qt::AlignVCenter, text);
+        y += px(46);
+    };
+
+    auto sectionTitle = [&](const QString& text) {
+        painter.setFont(menuFont(13 * s, true));
+        painter.setPen(k_AccentTextColor);
+        painter.drawText(QRect(contentLeft, y, contentWidth, px(20)), Qt::AlignLeft | Qt::AlignVCenter, text);
+        y += px(28);
+    };
+
+    // A setting: its name and explanation on the left, room for a control on the right
+    auto row = [&](const QString& label, const QString& description, int controlWidth) {
+        const int rowHeight = description.isEmpty() ? px(52) : px(66);
+        const int textWidth = contentWidth - controlWidth - px(20);
+
+        painter.setFont(menuFont(14 * s, true));
+        painter.setPen(k_TextColor);
+        if (description.isEmpty()) {
+            painter.drawText(QRect(contentLeft, y, textWidth, rowHeight), Qt::AlignLeft | Qt::AlignVCenter, label);
+        }
+        else {
+            painter.drawText(QRect(contentLeft, y + px(6), textWidth, px(22)), Qt::AlignLeft | Qt::AlignVCenter, label);
+            painter.setFont(menuFont(12 * s));
+            painter.setPen(k_SecondaryTextColor);
+            painter.drawText(QRect(contentLeft, y + px(28), textWidth, px(34)),
+                             Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, description);
+        }
+
+        const int controlHeight = px(36);
+        QRect control(contentLeft + contentWidth - controlWidth, y + (rowHeight - controlHeight) / 2, controlWidth, controlHeight);
+        y += rowHeight + px(6);
+        return control;
+    };
+
+    // One choice among a few, all visible
+    auto segmented = [&](const QVector<int>& ids, const QStringList& labels, int selectedIndex, const QRect& rect) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(k_TileColor);
+        painter.drawRoundedRect(QRectF(rect), controlRadius, controlRadius);
+
+        const int count = ids.size();
+        for (int i = 0; i < count; i++) {
+            const int left = rect.left() + rect.width() * i / count;
+            const int right = rect.left() + rect.width() * (i + 1) / count;
+            const QRect option = QRect(left, rect.top(), right - left, rect.height()).adjusted(px(3), px(3), -px(3), -px(3));
+            const bool selected = i == selectedIndex;
+            const bool focused = m_Focus == ids[i];
+
+            if (selected || focused) {
+                painter.setPen(selected ? QPen(k_AccentBorderColor, 1) : QPen(Qt::NoPen));
+                painter.setBrush(selected ? k_AccentFillSelectedColor : k_SelectedColor);
+                painter.drawRoundedRect(QRectF(option).adjusted(0.5, 0.5, -0.5, -0.5), controlRadius - 2 * s, controlRadius - 2 * s);
+            }
+
+            painter.setFont(menuFont(12.5 * s, selected));
+            painter.setPen(selected ? k_TextColor : k_SecondaryTextColor);
+            drawFittedText(painter, option.adjusted(px(4), 0, -px(4), 0), Qt::AlignCenter, labels[i]);
+
+            addElement(ids[i], option);
+        }
+    };
+
+    auto toggle = [&](int id, bool on, const QRect& control) {
+        const QRect rect(control.right() + 1 - px(46), control.center().y() - px(13), px(46), px(26));
+        painter.setPen(m_Focus == id ? QPen(k_AccentBorderColor, 1) : QPen(Qt::NoPen));
+        painter.setBrush(on ? k_TrackFillColor : k_TrackColor);
+        painter.drawRoundedRect(QRectF(rect), rect.height() / 2.0, rect.height() / 2.0);
+
+        const int knob = rect.height() - px(6);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(k_TextColor);
+        painter.drawEllipse(QRect(on ? rect.right() + 1 - px(3) - knob : rect.left() + px(3), rect.top() + px(3), knob, knob));
+
+        addElement(id, rect);
+    };
+
+    if (m_Page == PageStream) {
+        pageTitle(tr("Stream"));
+        sectionTitle(tr("Vidéo"));
+
+        const QString rowNames[RowVideoCodec + 1] = {
+            tr("Résolution"),
+            tr("Images par seconde"),
+            tr("Codec vidéo"),
+        };
+        for (int r = 0; r <= RowVideoCodec; r++) {
+            QVector<int> ids;
+            QStringList labels;
+            for (int i = 0; i < m_Options[r].size(); i++) {
+                ids.append(IdOption + r * 20 + i);
+                labels.append(m_Options[r][i].label);
+            }
+            segmented(ids, labels, m_OptionIndex[r], row(rowNames[r], QString(), px(400)));
+        }
+
+        {
+            const QRect control = row(tr("Appliquer les changements"),
+                                      tr("Le stream se reconnecte avec les nouveaux réglages."), px(260));
+            const int half = (control.width() - px(8)) / 2;
+            button(IdApply, nullptr, tr("Appliquer"), QRect(control.left(), control.top(), half, control.height()),
+                   hasSettingsChanges(), false, hasSettingsChanges());
+            button(IdSave, nullptr, (m_JustSaved && !canSaveSettings()) ? tr("Enregistré") : tr("Enregistrer"),
+                   QRect(control.right() + 1 - half, control.top(), half, control.height()), false, false, canSaveSettings());
+        }
+
+        y += px(10);
+        sectionTitle(tr("Audio"));
+        {
+            const QRect control = row(tr("Volume sur ce Mac"), QString(), px(400));
+            const QRect track(control.left() + px(8), control.center().y() - px(2), control.width() - px(72), px(4));
+            m_Layout.volumeTrack = track;
+
+            const double position = m_VolumeOptions.size() > 1 ? (double)m_VolumeIndex / (m_VolumeOptions.size() - 1) : 0;
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(k_TrackColor);
+            painter.drawRoundedRect(QRectF(track), track.height() / 2.0, track.height() / 2.0);
+            painter.setBrush(k_TrackFillColor);
+            painter.drawRoundedRect(QRectF(track.left(), track.top(), track.width() * position, track.height()),
+                                    track.height() / 2.0, track.height() / 2.0);
+
+            const int knob = px(m_Focus == IdVolume ? 18 : 14);
+            painter.setBrush(k_TextColor);
+            painter.drawEllipse(QPointF(track.left() + track.width() * position, track.center().y() + 0.5), knob / 2.0, knob / 2.0);
+
+            painter.setFont(menuFont(13 * s, true));
+            painter.setPen(k_TextColor);
+            painter.drawText(QRect(track.right() + px(12), control.top(), px(52), control.height()),
+                             Qt::AlignRight | Qt::AlignVCenter, tr("%1 %").arg(getVolume()));
+
+            addElement(IdVolume, QRect(track.left() - px(8), control.top(), track.width() + px(16), control.height()));
+        }
+    }
+    else if (m_Page == PageControls) {
+        pageTitle(tr("Contrôles"));
+        sectionTitle(tr("Souris"));
+
+        segmented({ IdMouseGame, IdMouseDesktop }, { tr("Jeu"), tr("Bureau") }, m_LiveStats.absoluteMouseMode ? 1 : 0,
+                  row(tr("Mode souris"),
+                      m_LiveStats.absoluteMouseMode ?
+                          tr("Bureau : le curseur reste libre et le bouton flottant est toujours cliquable.") :
+                          tr("Jeu : le curseur est verrouillé pour la caméra. Ce menu se rouvre au clavier."),
+                      px(220)));
+
+        button(IdReleaseMouseRow, nullptr, tr("Libérer"),
+               row(tr("Revenir sur le Mac"), tr("Rend la souris à macOS sans couper le stream."), px(130)),
+               false, false, true);
+
+        y += px(10);
+        sectionTitle(tr("Clavier"));
+        toggle(IdSystemKeys, m_LiveStats.systemKeysCaptured,
+               row(tr("Raccourcis système vers Windows"),
+                   tr("Envoie ⌘Tab et les autres raccourcis système au PC plutôt qu'au Mac."), px(60)));
+    }
+    else {
+        pageTitle(tr("PC distant"));
+
+        if (!m_LiveStats.pcAvailable) {
+            painter.setFont(menuFont(13 * s));
+            painter.setPen(k_SecondaryTextColor);
+            painter.drawText(QRect(contentLeft, y, contentWidth, px(60)), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+                             tr("Le PC n'est pas configuré pour être interrogé depuis HomeStream."));
+            y += px(70);
+        }
+        else {
+            sectionTitle(tr("Carte graphique"));
+
+            const int gap = px(10);
+            const int cardWidth = (contentWidth - 2 * gap) / 3;
+            const int cardHeight = px(116);
+            drawGraph(painter, s, QRect(contentLeft, y, cardWidth, cardHeight), tr("Température"),
+                      m_LiveStats.pcValid ? tr("%1 °C").arg(m_LiveStats.gpuTemperatureC) : tr("—"),
+                      m_LiveStats.gpuTemperatureHistory, QColor(0xFB, 0x92, 0x3C), 90);
+            drawGraph(painter, s, QRect(contentLeft + cardWidth + gap, y, cardWidth, cardHeight), tr("Consommation"),
+                      m_LiveStats.pcValid ? tr("%1 W").arg(qRound(m_LiveStats.gpuPowerW)) : tr("—"),
+                      m_LiveStats.gpuPowerHistory, QColor(0xA7, 0x8B, 0xFA), 200);
+            drawGraph(painter, s, QRect(contentLeft + 2 * (cardWidth + gap), y, cardWidth, cardHeight), tr("Ventilateurs"),
+                      m_LiveStats.pcValid ? tr("%1 %").arg(m_LiveStats.gpuFanPercent) : tr("—"),
+                      QVector<float>(), QColor(0x5B, 0xA8, 0xF5), 100);
+            y += cardHeight + px(22);
+
+            sectionTitle(tr("Bruit"));
+            int selectedProfile = -1;
+            for (int i = 0; i < (int)SDL_arraysize(k_ProfileNames); i++) {
+                if (m_LiveStats.pcProfile == k_ProfileNames[i]) {
+                    selectedProfile = i;
+                }
+            }
+            segmented({ IdProfile, IdProfile + 1, IdProfile + 2 },
+                      { tr("Silencieux"), tr("Équilibré"), tr("Performance") }, selectedProfile,
+                      row(tr("Profil"), tr("Limite la puissance de la carte graphique pour calmer ses ventilateurs."), px(340)));
+            y += px(10);
+        }
+
+        sectionTitle(tr("Session"));
+        button(IdForceQuit, nullptr, m_ForceQuitArmed ? tr("Confirmer") : tr("Fermer l'app"),
+               row(tr("Fermer l'app sur le PC"), tr("Quitte l'application streamée, puis déconnecte."), px(150)),
+               false, true, true);
+    }
+
+    // Statistics
+    {
+        const int left = width - statsWidth + px(18);
+        const int innerWidth = statsWidth - px(36);
+        painter.setFont(menuFont(15 * s, true));
+        painter.setPen(k_TextColor);
+        painter.drawText(QRect(left, headerHeight + px(16), innerWidth, px(24)), Qt::AlignLeft | Qt::AlignVCenter, tr("Statistiques"));
+        painter.setFont(menuFont(11.5 * s));
+        painter.setPen(k_DisabledTextColor);
+        painter.drawText(QRect(left, headerHeight + px(16), innerWidth, px(24)), Qt::AlignRight | Qt::AlignVCenter, tr("Dernière minute"));
+
+        const int top = headerHeight + px(52);
+        const int gap = px(10);
+        const int graphHeight = (height - top - px(18) - 3 * gap) / 4;
+        drawGraph(painter, s, QRect(left, top, innerWidth, graphHeight), tr("Images par seconde"),
+                  tr("%1 FPS").arg(qRound(m_LiveStats.renderedFps)), m_LiveStats.fpsHistory,
+                  QColor(0x4A, 0xDE, 0x80), (float)m_LiveStats.fps);
+        drawGraph(painter, s, QRect(left, top + graphHeight + gap, innerWidth, graphHeight), tr("Latence réseau"),
+                  tr("%1 ms").arg(m_LiveStats.rttMs), m_LiveStats.rttHistory,
+                  QColor(0xF5, 0xC5, 0x42), 20);
+        drawGraph(painter, s, QRect(left, top + 2 * (graphHeight + gap), innerWidth, graphHeight), tr("Débit"),
+                  tr("%1 Mbit/s").arg(m_LiveStats.videoMbps, 0, 'f', 1), m_LiveStats.mbpsHistory,
+                  QColor(0x5B, 0xA8, 0xF5), 10);
+        drawGraph(painter, s, QRect(left, top + 3 * (graphHeight + gap), innerWidth, graphHeight), tr("Images perdues"),
+                  tr("%1 %").arg(m_LiveStats.lossPercent, 0, 'f', 1), m_LiveStats.lossHistory,
+                  QColor(0xF8, 0x71, 0x71), 5);
+    }
+
+    painter.end();
+
+    // Centered, like a dialog
+    int drawableWidth, drawableHeight;
+    getDrawableSize(m_Window, &drawableWidth, &drawableHeight);
+    publish(image, QPoint((drawableWidth - width) / 2, (drawableHeight - height) / 2));
 }
 
 QString StreamMenu::profileName() const
@@ -1361,41 +1350,6 @@ QString StreamMenu::profileName() const
         return tr("Performance");
     }
     return tr("—");
-}
-
-QString StreamMenu::pcStatusText() const
-{
-    if (!m_LiveStats.pcValid) {
-        return tr("PC : lecture des capteurs…");
-    }
-
-    QStringList parts;
-    parts.append(tr("GPU %1 °C").arg(m_LiveStats.gpuTemperatureC));
-    parts.append(tr("%1 W").arg(qRound(m_LiveStats.gpuPowerW)));
-    parts.append(tr("Ventilateurs %1 %").arg(m_LiveStats.gpuFanPercent));
-    return parts.join(QStringLiteral("   ·   "));
-}
-
-QString StreamMenu::hintText() const
-{
-    const QString accept = acceptKeyName();
-    const QString back = backKeyName();
-
-    if (m_ForceQuitArmed) {
-        return tr("Appuie encore sur %1 pour fermer l'app sur le PC").arg(accept);
-    }
-    else if (m_VolumeOpen) {
-        return tr("← →  Régler le volume     %1  OK     %2  Retour").arg(accept, back);
-    }
-    else if (m_SettingsOpen && m_SettingsRow == RowApply) {
-        return tr("↑  Réglages     ← →  Appliquer ou Enregistrer     %1  Choisir     %2  Retour").arg(accept, back);
-    }
-    else if (m_SettingsOpen) {
-        return tr("↑ ↓  Choisir     ← →  Régler     %1  Continuer     %2  Retour").arg(accept, back);
-    }
-    else {
-        return tr("← →  Naviguer     %1  Choisir     %2  Fermer").arg(accept, back);
-    }
 }
 
 void StreamMenu::drawIcon(QPainter& painter, const QString& resource, const QRect& rect, const QColor& color)
@@ -1510,286 +1464,6 @@ void StreamMenu::drawGraph(QPainter& painter, double s, const QRect& rect, const
                      Qt::AlignRight | Qt::AlignVCenter, QString::number(qRound(top)));
 }
 
-void StreamMenu::drawSliderRow(QPainter& painter, double s, const QRect& rowRect, const QRect& track,
-                               const QString& title, const QString& value, const QVector<Option>& options,
-                               int index, bool focused)
-{
-    if (focused) {
-        painter.fillRect(rowRect, k_RowFocusColor);
-    }
-
-    // Row title and value, side by side without overlapping. The value gets
-    // the space it needs, but leaves at least 40% of the row to the title.
-    const QFont titleFont = menuFont(14 * s, focused);
-    const QFont valueFont = menuFont(14 * s, true);
-    const int titleSpacing = qRound(12 * s);
-    const int available = qMax(0, track.width() - titleSpacing);
-    const int titleWidth = textWidth(painter, titleFont, title);
-    const int valueWidth = qMin(textWidth(painter, valueFont, value),
-                                qMax(available - titleWidth, available * 3 / 5));
-    const int textTop = rowRect.top() + qRound(8 * s);
-    const int textHeight = qRound(22 * s);
-
-    painter.setFont(titleFont);
-    painter.setPen(focused ? k_TextColor : k_SecondaryTextColor);
-    drawFittedText(painter, QRect(track.left(), textTop, available - valueWidth, textHeight),
-                   Qt::AlignLeft | Qt::AlignVCenter, title);
-
-    painter.setFont(valueFont);
-    painter.setPen(k_TextColor);
-    drawFittedText(painter, QRect(track.right() + 1 - valueWidth, textTop, valueWidth, textHeight),
-                   Qt::AlignRight | Qt::AlignVCenter, value);
-
-    // Track
-    auto tickX = [&](int i) {
-        if (options.size() <= 1) {
-            return track.center().x();
-        }
-        return track.left() + qRound((double)i * track.width() / (options.size() - 1));
-    };
-
-    int selectedX = tickX(index);
-    painter.fillRect(track, k_TrackColor);
-    painter.fillRect(QRect(track.left(), track.top(), selectedX - track.left(), track.height()), k_TrackFillColor);
-
-    const int tickWidth = qMax(2, qRound(2 * s));
-    const int tickHeight = qRound(10 * s);
-
-    // Option labels are centered on their tick, except at the track ends where they
-    // are aligned to the track end. Limit their width so neighbors never overlap.
-    const int labelGap = qRound(6 * s);
-    int labelWidth = qRound(90 * s);
-    int endLabelWidth = labelWidth;
-    if (options.size() == 1) {
-        labelWidth = endLabelWidth = qMin(labelWidth, track.width());
-    }
-    else if (options.size() == 2) {
-        endLabelWidth = qBound(0, (track.width() - labelGap) / 2, labelWidth);
-    }
-    else {
-        const int spacing = track.width() / (options.size() - 1);
-        labelWidth = qBound(0, spacing - labelGap, labelWidth);
-        endLabelWidth = qBound(0, spacing - labelWidth / 2 - labelGap, qRound(90 * s));
-    }
-
-    for (int i = 0; i < options.size(); i++) {
-        int x = tickX(i);
-        painter.fillRect(QRect(x - tickWidth / 2, track.center().y() - tickHeight / 2, tickWidth, tickHeight),
-                         i <= index ? k_TrackFillColor : k_TickColor);
-
-        QRect labelRect(x - labelWidth / 2, track.bottom() + qRound(8 * s), labelWidth, qRound(18 * s));
-        Qt::Alignment alignment = Qt::AlignHCenter;
-        if (options.size() > 1 && i == 0) {
-            labelRect.setWidth(endLabelWidth);
-            labelRect.moveLeft(track.left());
-            alignment = Qt::AlignLeft;
-        }
-        else if (options.size() > 1 && i == options.size() - 1) {
-            labelRect.setWidth(endLabelWidth);
-            labelRect.moveRight(track.right());
-            alignment = Qt::AlignRight;
-        }
-        painter.setFont(menuFont(12 * s, i == index));
-        painter.setPen(i == index ? k_TextColor : k_SecondaryTextColor);
-        drawFittedText(painter, labelRect, alignment | Qt::AlignVCenter, options[i].label);
-    }
-
-    // Square handle, matching the square corners of the menu
-    const int handleSize = qRound((focused ? 16 : 14) * s);
-    painter.fillRect(QRect(selectedX - handleSize / 2, track.center().y() - handleSize / 2, handleSize, handleSize),
-                     focused ? k_TextColor : k_TrackFillColor);
-}
-
-void StreamMenu::render()
-{
-    if (!m_Open || m_Window == nullptr) {
-        return;
-    }
-
-    const double s = scale();
-    m_Layout = computeLayout(s, m_SettingsOpen, m_VolumeOpen);
-
-    QImage image(m_Layout.size, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setRenderHint(QPainter::TextAntialiasing);
-
-    // Container
-    const QRect bounds(QPoint(0, 0), m_Layout.size);
-    const double radius = 12 * s;
-    painter.setPen(QPen(k_BorderColor, 1));
-    painter.setBrush(k_PanelColor);
-    painter.drawRoundedRect(QRectF(bounds).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
-
-    // Header: the stream on the left, the PC on the right
-    painter.setFont(menuFont(12.5 * s));
-    const int streamWidth = m_LiveStats.pcAvailable ? m_Layout.header.width() * 62 / 100 : m_Layout.header.width();
-    painter.setPen(k_TextColor);
-    drawFittedText(painter, QRect(m_Layout.header.left() + qRound(2 * s), m_Layout.header.top(), streamWidth, m_Layout.header.height()),
-                   Qt::AlignLeft | Qt::AlignVCenter, statusText());
-    if (m_LiveStats.pcAvailable) {
-        painter.setPen(k_SecondaryTextColor);
-        drawFittedText(painter, QRect(m_Layout.header.left() + streamWidth, m_Layout.header.top(),
-                                      m_Layout.header.width() - streamWidth - qRound(2 * s), m_Layout.header.height()),
-                       Qt::AlignRight | Qt::AlignVCenter, pcStatusText());
-    }
-
-    // Chips
-    static const char* const k_Icons[ItemMax] = {
-        ":/res/fullscreen.svg",
-        ":/res/keyboard.svg",
-        ":/res/mouse.svg",
-        ":/res/arrow_left.svg",
-        ":/res/thermostat.svg",
-        ":/res/tune.svg",
-        ":/res/volume_up.svg",
-        ":/res/logout.svg",
-        ":/res/stop_FILL1_wght700_GRAD200_opsz48.svg",
-    };
-
-    const double chipRadius = 8 * s;
-    for (int item = 0; item < ItemMax; item++) {
-        const QRect& chip = m_Layout.tiles[item];
-        const bool selected = item == m_SelectedItem;
-        const bool on = itemOn(item);
-        const bool danger = item == ItemQuitStream || item == ItemForceQuitApp;
-        const bool armed = item == ItemForceQuitApp && m_ForceQuitArmed;
-
-        QColor fill = selected ? k_SelectedColor : k_TileColor;
-        QColor text = selected ? k_TextColor : k_SecondaryTextColor;
-        QPen outline = Qt::NoPen;
-        if (armed) {
-            fill = k_DangerColor;
-            text = k_TextColor;
-        }
-        else if (danger) {
-            text = k_DangerTextColor;
-        }
-        else if (on) {
-            fill = selected ? k_AccentFillSelectedColor : k_AccentFillColor;
-            text = k_AccentTextColor;
-            outline = QPen(k_AccentBorderColor, 1);
-        }
-
-        painter.setPen(outline);
-        painter.setBrush(fill);
-        painter.drawRoundedRect(QRectF(chip).adjusted(0.5, 0.5, -0.5, -0.5), chipRadius, chipRadius);
-
-        const int chipInset = qRound(11 * s);
-        const int iconSize = qRound(18 * s);
-        QRect iconRect(chip.left() + chipInset, chip.center().y() - iconSize / 2 + 1, iconSize, iconSize);
-        drawIcon(painter, k_Icons[item], iconRect, text);
-
-        painter.setFont(menuFont(13 * s, selected));
-        painter.setPen(text);
-        const int textLeft = iconRect.right() + 1 + qRound(7 * s);
-        drawFittedText(painter, QRect(textLeft, chip.top(), chip.right() + 1 - chipInset - textLeft, chip.height()),
-                       Qt::AlignLeft | Qt::AlignVCenter, itemLabel(item));
-    }
-
-    // Statistics
-    drawGraph(painter, s, m_Layout.graphs[GraphFps], tr("Images par seconde"),
-              tr("%1 FPS").arg(qRound(m_LiveStats.renderedFps)), m_LiveStats.fpsHistory,
-              QColor(0x4A, 0xDE, 0x80), (float)m_LiveStats.fps);
-    drawGraph(painter, s, m_Layout.graphs[GraphPing], tr("Latence réseau"),
-              tr("%1 ms").arg(m_LiveStats.rttMs), m_LiveStats.rttHistory,
-              QColor(0xF5, 0xC5, 0x42), 20);
-    drawGraph(painter, s, m_Layout.graphs[GraphBitrate], tr("Débit"),
-              tr("%1 Mbit/s").arg(m_LiveStats.videoMbps, 0, 'f', 1), m_LiveStats.mbpsHistory,
-              QColor(0x5B, 0xA8, 0xF5), 10);
-    drawGraph(painter, s, m_Layout.graphs[GraphLoss], tr("Images perdues"),
-              tr("%1 %").arg(m_LiveStats.lossPercent, 0, 'f', 1), m_LiveStats.lossHistory,
-              QColor(0xF8, 0x71, 0x71), 5);
-    if (m_LiveStats.pcAvailable) {
-        drawGraph(painter, s, m_Layout.graphs[GraphGpuTemperature], tr("Température GPU"),
-                  m_LiveStats.pcValid ? tr("%1 °C").arg(m_LiveStats.gpuTemperatureC) : tr("—"),
-                  m_LiveStats.gpuTemperatureHistory, QColor(0xFB, 0x92, 0x3C), 90);
-        drawGraph(painter, s, m_Layout.graphs[GraphGpuPower], tr("Consommation GPU"),
-                  m_LiveStats.pcValid ? tr("%1 W").arg(qRound(m_LiveStats.gpuPowerW)) : tr("—"),
-                  m_LiveStats.gpuPowerHistory, QColor(0xA7, 0x8B, 0xFA), 200);
-    }
-
-    // Stream settings
-    if (m_SettingsOpen) {
-        painter.setPen(QPen(k_BorderColor, 1));
-        painter.drawLine(m_Layout.settingsPanel.left() + 1, m_Layout.settingsPanel.top(),
-                         m_Layout.settingsPanel.right() - 1, m_Layout.settingsPanel.top());
-
-        const QString rowLabels[RowVideoCodec + 1] = {
-            tr("Résolution"),
-            tr("Images par seconde"),
-            tr("Codec vidéo"),
-        };
-
-        for (int row = 0; row <= RowVideoCodec; row++) {
-            // Changed rows show the value of the current stream as well
-            QString value = m_Options[row][m_OptionIndex[row]].label;
-            if (m_OptionIndex[row] != m_InitialIndex[row]) {
-                value = tr("%1  →  %2").arg(m_Options[row][m_InitialIndex[row]].label, value);
-            }
-
-            drawSliderRow(painter, s, m_Layout.rows[row], m_Layout.tracks[row], rowLabels[row], value,
-                          m_Options[row], m_OptionIndex[row], row == m_SettingsRow);
-        }
-
-        // Apply and Save buttons
-        const bool enabled[ButtonMax] = {
-            hasSettingsChanges(),
-            canSaveSettings(),
-        };
-        const QString buttonLabels[ButtonMax] = {
-            tr("Appliquer"),
-            (m_JustSaved && !enabled[ButtonSave]) ? tr("Enregistré") : tr("Enregistrer"),
-        };
-        for (int button = 0; button < ButtonMax; button++) {
-            bool focused = m_SettingsRow == RowApply && m_SelectedButton == button;
-            painter.fillRect(m_Layout.buttons[button], focused ? k_SelectedColor : k_TileColor);
-            painter.setFont(menuFont(14 * s, focused));
-            painter.setPen(enabled[button] ? k_TextColor : k_DisabledTextColor);
-            const int buttonInset = qRound(8 * s);
-            drawFittedText(painter, m_Layout.buttons[button].adjusted(buttonInset, 0, -buttonInset, 0),
-                           Qt::AlignCenter, buttonLabels[button]);
-        }
-    }
-
-    // Volume
-    if (m_VolumeOpen) {
-        painter.setPen(QPen(k_BorderColor, 1));
-        painter.drawLine(m_Layout.volumePanel.left() + 1, m_Layout.volumePanel.top(),
-                         m_Layout.volumePanel.right() - 1, m_Layout.volumePanel.top());
-
-        drawSliderRow(painter, s, m_Layout.volumeRow, m_Layout.volumeTrack, tr("Volume sur ce Mac"),
-                      m_VolumeOptions[m_VolumeIndex].label, m_VolumeOptions, m_VolumeIndex, true);
-    }
-
-    // Footer hints
-    painter.setPen(QPen(k_BorderColor, 1));
-    painter.drawLine(m_Layout.footer.left() + 1, m_Layout.footer.top(),
-                     m_Layout.footer.right() - 1, m_Layout.footer.top());
-    painter.setFont(menuFont(12 * s));
-    painter.setPen(m_ForceQuitArmed ? QColor(0xEF, 0x9A, 0x9A) : k_SecondaryTextColor);
-    const int footerInset = qRound(12 * s);
-    drawFittedText(painter, m_Layout.footer.adjusted(footerInset, 0, -footerInset, 0), Qt::AlignCenter, hintText());
-
-    painter.end();
-
-    // Open under the floating button, centered on it where the window allows
-    int drawableWidth, drawableHeight;
-    getDrawableSize(m_Window, &drawableWidth, &drawableHeight);
-    const int margin = qRound(EDGE_MARGIN * s);
-    QPoint origin((drawableWidth - m_Layout.size.width()) / 2, (drawableHeight - m_Layout.size.height()) / 2);
-    if (m_PillVisible) {
-        const QRect pill = pillRect();
-        origin = QPoint(pill.center().x() - m_Layout.size.width() / 2, pill.top());
-    }
-    origin.setX(qBound(margin, origin.x(), qMax(margin, drawableWidth - m_Layout.size.width() - margin)));
-    origin.setY(qBound(margin, origin.y(), qMax(margin, drawableHeight - m_Layout.size.height() - margin)));
-
-    publish(image, origin);
-}
-
 void StreamMenu::publish(const QImage& image, const QPoint& origin)
 {
     // Overlays use non-premultiplied ARGB8888 surfaces like SDL_ttf produces
@@ -1813,3 +1487,4 @@ void StreamMenu::publish(const QImage& image, const QPoint& origin)
     m_OverlayManager.setOverlayOrigin(Overlay::OverlayStreamMenu, origin.x(), origin.y());
     m_OverlayManager.updateOverlaySurface(Overlay::OverlayStreamMenu, surface);
 }
+

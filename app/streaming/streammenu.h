@@ -39,6 +39,7 @@ public:
         ToggleSystemKeys,
         CycleGpuProfile,
         ToggleMouseMode,
+        SetGpuProfile,
         Open,
     };
 
@@ -87,6 +88,41 @@ public:
             return width == other.width && height == other.height &&
                    fps == other.fps && videoCodecConfig == other.videoCodecConfig;
         }
+    };
+
+    enum Page
+    {
+        PageStream,
+        PageControls,
+        PagePc,
+        PageMax
+    };
+
+    // What a click or the keyboard focus can land on
+    enum ElementId
+    {
+        IdNone = -1,
+        IdFullscreen,
+        IdReleaseMouse,
+        IdDisconnect,
+        IdClose,
+        IdNav,                  // + Page
+        IdApply = 20,
+        IdSave,
+        IdVolume,
+        IdMouseGame,
+        IdMouseDesktop,
+        IdReleaseMouseRow,
+        IdSystemKeys,
+        IdForceQuit,
+        IdProfile = 40,         // + index of the profile
+        IdOption = 100,         // + settings row * 20 + index of the option
+    };
+
+    struct Element
+    {
+        int id;
+        QRect rect;
     };
 
     enum Graph
@@ -144,6 +180,9 @@ public:
     bool handleEvent(const SDL_Event& event, Action& action);
 
     StreamSettings getSelectedSettings() const;
+
+    // Noise profile chosen in the menu (Action::SetGpuProfile)
+    QString getRequestedProfile() const;
 
     // Volume in percent selected with the Volume tile (Action::SetVolume)
     int getVolume() const;
@@ -221,42 +260,42 @@ private:
         QRect footer;
     };
 
-    Action navigate(Nav nav);
-    Action activateItem(MenuItem item);
-    void setSelectedItem(int item);
-    void adjustRow(int row, int delta);
+
+
+
     Action adjustVolume(int delta);
     Action setVolumeIndex(int index);
     bool canSaveSettings() const;
-    void focusButtonRow();
-    Action activateButton();
 
-    bool handleMouseEvent(const SDL_Event& event, Action& action);
+
+
     QPoint windowToDrawable(int x, int y) const;
     QPoint windowToSurface(int x, int y) const;
     static int trackIndexAt(const QRect& track, int count, int x);
 
     double scale() const;
-    Layout computeLayout(double s, bool settingsOpen, bool volumeOpen) const;
+
     void render();
+    Action activate(int id);
+    int elementAt(const QPoint& pos) const;
+    void moveFocus(int delta);
+    void addElement(int id, const QRect& rect);
     void renderPill();
     void publish(const QImage& image, const QPoint& origin);
     double pillScale() const;
     QRect pillRect() const;
     void movePill(const QPoint& center);
-    QString itemLabel(int item) const;
-    bool itemOn(int item) const;
-    void drawSliderRow(QPainter& painter, double s, const QRect& rowRect, const QRect& track,
-                       const QString& title, const QString& value, const QVector<Option>& options,
-                       int index, bool focused);
+
+
+
     void drawGraph(QPainter& painter, double s, const QRect& rect, const QString& title, const QString& value,
                    const QVector<float>& samples, const QColor& color, float minimumTop);
     void drawIcon(QPainter& painter, const QString& resource, const QRect& rect, const QColor& color);
-    QString acceptKeyName() const;
-    QString backKeyName() const;
-    QString hintText() const;
+
+
+
     QString statusText() const;
-    QString pcStatusText() const;
+
     QString profileName() const;
 
     Overlay::OverlayManager& m_OverlayManager;
@@ -287,6 +326,11 @@ private:
     int m_StickDirection[2];
 
     Layout m_Layout;
+
+    int m_Page;
+    int m_Focus;
+    QVector<Element> m_Elements;
+    QString m_RequestedProfile;
 
     // Top-left corner of the published surface in drawable pixels
     QPoint m_Origin;

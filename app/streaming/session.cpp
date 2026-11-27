@@ -1980,6 +1980,11 @@ bool Session::handleStreamMenuEvent(const SDL_Event& event)
         m_StreamMenu.setLiveStats(getLiveStats());
         return consumed;
 
+    case StreamMenu::Action::SetGpuProfile:
+        m_PcControl.setProfile(m_StreamMenu.getRequestedProfile());
+        m_StreamMenu.setLiveStats(getLiveStats());
+        return consumed;
+
     case StreamMenu::Action::CycleGpuProfile:
         m_PcControl.cycleProfile();
         m_StreamMenu.setLiveStats(getLiveStats());

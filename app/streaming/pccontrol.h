@@ -35,6 +35,9 @@ public:
     // Switches to the profile after the current one (silent, balanced, performance)
     void cycleProfile();
 
+    // Switches to the given profile (silent, balanced or performance)
+    void setProfile(const QString& name);
+
 private:
     static int threadProc(void* context);
     bool runHelper(const QString& argument);

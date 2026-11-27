@@ -89,6 +89,26 @@ void PcControl::cycleProfile()
     SDL_UnlockMutex(m_Lock);
 }
 
+void PcControl::setProfile(const QString& name)
+{
+    bool known = false;
+    for (const char* profile : k_Profiles) {
+        known = known || name == profile;
+    }
+    if (!known) {
+        return;
+    }
+
+    SDL_LockMutex(m_Lock);
+    m_PendingProfile = name;
+
+    // Show the new profile right away, the next poll confirms it
+    m_Status.profile = name;
+
+    SDL_CondSignal(m_Wake);
+    SDL_UnlockMutex(m_Lock);
+}
+
 bool PcControl::runHelper(const QString& argument)
 {
     QStringList arguments = {
