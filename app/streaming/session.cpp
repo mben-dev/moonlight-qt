@@ -1830,6 +1830,7 @@ StreamMenu::LiveStats Session::getLiveStats()
     stats.rttMs = SDL_AtomicGet(&m_LiveRttMs);
     stats.fullScreen = (SDL_GetWindowFlags(m_Window) & m_FullScreenFlag) != 0;
     stats.systemKeysCaptured = m_InputHandler->isSystemKeyCaptureEnabled();
+    stats.absoluteMouseMode = m_InputHandler->isAbsoluteMouseMode();
 
     PcControl::Status pc = m_PcControl.getStatus();
     stats.pcAvailable = m_PcControl.isAvailable();
@@ -1917,6 +1918,13 @@ bool Session::handleStreamMenuEvent(const SDL_Event& event)
     case StreamMenu::Action::ToggleSystemKeys:
         // Same as Ctrl+Alt+Shift+K, but the menu stays open
         m_InputHandler->toggleSystemKeyCapture();
+        m_StreamMenu.setLiveStats(getLiveStats());
+        return consumed;
+
+    case StreamMenu::Action::ToggleMouseMode:
+        // Same as Ctrl+Alt+Shift+M, but the menu stays open. The new mode
+        // applies when the menu hands the mouse back to the stream.
+        m_InputHandler->toggleMouseMode();
         m_StreamMenu.setLiveStats(getLiveStats());
         return consumed;
 

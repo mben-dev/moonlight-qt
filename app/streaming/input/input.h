@@ -156,6 +156,12 @@ public:
 
     void toggleSystemKeyCapture();
 
+    // Whether the pointer stays free and its position is sent, like a remote
+    // desktop, rather than being locked to send relative movements for games
+    bool isAbsoluteMouseMode();
+
+    void toggleMouseMode();
+
     void setCaptureActive(bool active);
 
     bool isMouseInVideoRegion(int mouseX, int mouseY, int windowWidth = -1, int windowHeight = -1);

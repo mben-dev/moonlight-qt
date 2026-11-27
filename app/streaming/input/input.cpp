@@ -403,6 +403,26 @@ void SdlInputHandler::toggleSystemKeyCapture()
     updateKeyboardGrabState();
 }
 
+bool SdlInputHandler::isAbsoluteMouseMode()
+{
+    return m_AbsoluteMouseMode;
+}
+
+void SdlInputHandler::toggleMouseMode()
+{
+    // The capture depends on the mode, so it has to be redone if it is active
+    bool wasCaptured = isCaptureActive();
+    if (wasCaptured) {
+        setCaptureActive(false);
+    }
+
+    m_AbsoluteMouseMode = !m_AbsoluteMouseMode;
+
+    if (wasCaptured) {
+        setCaptureActive(true);
+    }
+}
+
 bool SdlInputHandler::isSystemKeyCaptureActive()
 {
     if (m_CaptureSystemKeysMode == StreamingPreferences::CSK_OFF) {

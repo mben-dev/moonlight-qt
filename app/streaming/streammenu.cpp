@@ -646,6 +646,9 @@ StreamMenu::Action StreamMenu::activateItem(MenuItem item)
     case ItemSystemKeys:
         return Action::ToggleSystemKeys;
 
+    case ItemMouseMode:
+        return Action::ToggleMouseMode;
+
     case ItemGpuProfile:
         return m_LiveStats.pcAvailable ? Action::CycleGpuProfile : Action::None;
 
@@ -1261,6 +1264,8 @@ QString StreamMenu::itemLabel(int item) const
         return tr("Plein écran");
     case ItemSystemKeys:
         return tr("Touches Windows");
+    case ItemMouseMode:
+        return m_LiveStats.absoluteMouseMode ? tr("Souris : bureau") : tr("Souris : jeu");
     case ItemReleaseMouse:
         return tr("Libérer la souris");
     case ItemGpuProfile:
@@ -1561,6 +1566,7 @@ void StreamMenu::render()
         ":/res/fullscreen.svg",
         ":/res/keyboard.svg",
         ":/res/mouse.svg",
+        ":/res/arrow_left.svg",
         ":/res/thermostat.svg",
         ":/res/tune.svg",
         ":/res/volume_up.svg",

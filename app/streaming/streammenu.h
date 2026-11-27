@@ -38,6 +38,7 @@ public:
         ReleaseMouse,
         ToggleSystemKeys,
         CycleGpuProfile,
+        ToggleMouseMode,
         Open,
     };
 
@@ -54,6 +55,7 @@ public:
         int rttMs;
         bool fullScreen;
         bool systemKeysCaptured;
+        bool absoluteMouseMode;
 
         // State of the host PC, when it can be queried
         bool pcAvailable;
@@ -138,6 +140,7 @@ private:
     {
         ItemFullscreen,
         ItemSystemKeys,
+        ItemMouseMode,
         ItemReleaseMouse,
         ItemGpuProfile,
         ItemStreamSettings,
