@@ -5,10 +5,13 @@
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QPainter>
+#include <QStringList>
 #include <QSvgRenderer>
 #include <QtMath>
 
 #include <algorithm>
+
+#include <Limelight.h>
 
 #if !SDL_VERSION_ATLEAST(2, 26, 0)
 #if SDL_VERSION_ATLEAST(2, 0, 6)
@@ -153,6 +156,7 @@ StreamMenu::StreamMenu(Overlay::OverlayManager& overlayManager)
       m_OptionIndex(),
       m_InitialIndex(),
       m_StickDirection(),
+      m_LiveStats(),
       m_IconCacheScale(0)
 {
 }
@@ -286,6 +290,31 @@ void StreamMenu::refresh()
     }
 }
 
+void StreamMenu::setLiveStats(const LiveStats& stats)
+{
+    m_LiveStats = stats;
+    render();
+}
+
+bool StreamMenu::isMenuShortcut(const SDL_Keysym& keysym)
+{
+    if (keysym.sym != SDLK_o && keysym.scancode != SDL_SCANCODE_O) {
+        return false;
+    }
+
+    if ((keysym.mod & KMOD_CTRL) && (keysym.mod & KMOD_ALT) && (keysym.mod & KMOD_SHIFT)) {
+        return true;
+    }
+
+#ifdef Q_OS_DARWIN
+    if ((keysym.mod & KMOD_GUI) && (keysym.mod & KMOD_ALT) && !(keysym.mod & (KMOD_CTRL | KMOD_SHIFT))) {
+        return true;
+    }
+#endif
+
+    return false;
+}
+
 void StreamMenu::setSavedSettings(const StreamSettings& saved)
 {
     m_SavedSettings = saved;
@@ -414,6 +443,12 @@ StreamMenu::Action StreamMenu::activateItem(MenuItem item)
     switch (item) {
     case ItemQuitStream:
         return Action::QuitStream;
+
+    case ItemReleaseMouse:
+        return Action::ReleaseMouse;
+
+    case ItemFullscreen:
+        return Action::ToggleFullscreen;
 
     case ItemStreamSettings:
         m_SettingsOpen = !m_SettingsOpen;
@@ -731,7 +766,7 @@ bool StreamMenu::handleEvent(const SDL_Event& event, Action& action)
     {
         const SDL_Keysym& keysym = event.key.keysym;
         const bool comboModifiers = (keysym.mod & KMOD_CTRL) && (keysym.mod & KMOD_ALT) && (keysym.mod & KMOD_SHIFT);
-        if (comboModifiers && (keysym.sym == SDLK_o || keysym.scancode == SDL_SCANCODE_O)) {
+        if (isMenuShortcut(keysym)) {
             // The shortcut that opened the menu closes it again, but holding
             // it must not close the menu it just opened
             m_UsingGamepad = false;
@@ -935,7 +970,9 @@ StreamMenu::Layout StreamMenu::computeLayout(double s, bool settingsOpen, bool v
     const int tileHeight = qRound(112 * s);
     const int width = ItemMax * tileWidth + (ItemMax - 1) * gap + 2 * padding;
 
-    int y = padding;
+    int y = 0;
+    layout.header = QRect(0, y, width, qRound(34 * s));
+    y += layout.header.height() + padding;
     for (int item = 0; item < ItemMax; item++) {
         layout.tiles[item] = QRect(padding + item * (tileWidth + gap), y, tileWidth, tileHeight);
     }
@@ -998,6 +1035,50 @@ QString StreamMenu::backKeyName() const
         return m_SwapFaceButtons ? QStringLiteral("A") : QStringLiteral("B");
     }
     return tr("Esc");
+}
+
+QString StreamMenu::statusText() const
+{
+    QString codec;
+    if (m_LiveStats.videoFormat & VIDEO_FORMAT_MASK_AV1) {
+        codec = tr("AV1");
+    }
+    else if (m_LiveStats.videoFormat & VIDEO_FORMAT_MASK_H265) {
+        codec = tr("HEVC");
+    }
+    else if (m_LiveStats.videoFormat & VIDEO_FORMAT_MASK_H264) {
+        codec = tr("H.264");
+    }
+    if (!codec.isEmpty() && (m_LiveStats.videoFormat & VIDEO_FORMAT_MASK_10BIT)) {
+        codec = tr("%1 10-bit").arg(codec);
+    }
+
+    QStringList parts;
+    parts.append(tr("Connected"));
+    parts.append(tr("%1×%2").arg(m_LiveStats.width).arg(m_LiveStats.height));
+
+    // Measured values are only known after the first stats window
+    if (m_LiveStats.renderedFps > 0) {
+        parts.append(tr("%1 FPS").arg(qRound(m_LiveStats.renderedFps)));
+    }
+    else {
+        parts.append(tr("%1 FPS").arg(m_LiveStats.fps));
+    }
+    if (!codec.isEmpty()) {
+        parts.append(codec);
+    }
+    if (m_LiveStats.videoMbps > 0) {
+        parts.append(tr("%1 / %2 Mbps").arg(m_LiveStats.videoMbps, 0, 'f', 1)
+                                       .arg(m_LiveStats.configuredBitrateKbps / 1000.0, 0, 'f', 0));
+    }
+    else {
+        parts.append(tr("%1 Mbps").arg(m_LiveStats.configuredBitrateKbps / 1000.0, 0, 'f', 0));
+    }
+    if (m_LiveStats.rttMs > 0) {
+        parts.append(tr("Ping %1 ms").arg(m_LiveStats.rttMs));
+    }
+
+    return parts.join(QStringLiteral("   ·   "));
 }
 
 QString StreamMenu::hintText() const
@@ -1174,16 +1255,29 @@ void StreamMenu::render()
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(QRectF(bounds).adjusted(0.5, 0.5, -0.5, -0.5));
 
+    // Header with the state of the stream
+    painter.setFont(menuFont(13 * s));
+    painter.setPen(k_TextColor);
+    const int headerInset = qRound(12 * s);
+    drawFittedText(painter, m_Layout.header.adjusted(headerInset, 0, -headerInset, 0), Qt::AlignCenter, statusText());
+    painter.setPen(QPen(k_BorderColor, 1));
+    painter.drawLine(m_Layout.header.left() + 1, m_Layout.header.bottom(),
+                     m_Layout.header.right() - 1, m_Layout.header.bottom());
+
     // Tiles
     static const char* const k_Icons[ItemMax] = {
         ":/res/logout.svg",
+        ":/res/mouse.svg",
+        ":/res/fullscreen.svg",
         ":/res/tune.svg",
         ":/res/volume_up.svg",
         ":/res/speed.svg",
         ":/res/stop_FILL1_wght700_GRAD200_opsz48.svg",
     };
     const QString labels[ItemMax] = {
-        tr("Quit stream"),
+        tr("Disconnect"),
+        tr("Release mouse"),
+        m_LiveStats.fullScreen ? tr("Windowed") : tr("Full screen"),
         tr("Stream settings"),
         tr("Volume: %1%").arg(getVolume()),
         m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug) ? tr("Stats: On") : tr("Stats: Off"),

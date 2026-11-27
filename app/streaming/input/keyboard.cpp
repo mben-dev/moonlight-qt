@@ -201,6 +201,16 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         return;
     }
 
+#ifdef Q_OS_DARWIN
+    // Option+Command+O opens the stream menu too
+    if (event->state == SDL_PRESSED &&
+            !(event->keysym.mod & KMOD_CTRL) &&
+            StreamMenu::isMenuShortcut(event->keysym)) {
+        performSpecialKeyCombo(KeyComboStreamMenu);
+        return;
+    }
+#endif
+
     // Check for our special key combos
     if ((event->state == SDL_PRESSED) &&
             (event->keysym.mod & KMOD_CTRL) &&

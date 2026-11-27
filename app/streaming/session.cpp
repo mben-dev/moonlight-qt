@@ -586,12 +586,16 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_AudioSampleCount(0),
       m_DropAudioEndTime(0),
       m_StreamMenu(m_OverlayManager),
+      m_StreamMenuStatsTicks(0),
       m_StreamMenuRestoreCapture(false),
       m_RestartPreferences(nullptr),
       m_AppliedRows(0),
       m_RestartAppliedRows(0)
 {
     SDL_AtomicSet(&m_AudioVolume, 100);
+    SDL_AtomicSet(&m_LiveRenderedFps, 0);
+    SDL_AtomicSet(&m_LiveVideoKbps, 0);
+    SDL_AtomicSet(&m_LiveRttMs, 0);
 }
 
 Session::~Session()
@@ -1799,6 +1803,30 @@ void Session::openStreamMenu(bool fromGamepad)
                       m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug),
                       fromGamepad, m_Preferences->swapFaceButtons, m_AppliedRows,
                       SDL_AtomicGet(&m_AudioVolume));
+    m_StreamMenu.setLiveStats(getLiveStats());
+    m_StreamMenuStatsTicks = SDL_GetTicks();
+}
+
+void Session::updateLiveVideoStats(double renderedFps, double videoMbps, int rttMs)
+{
+    SDL_AtomicSet(&m_LiveRenderedFps, qRound(renderedFps * 10));
+    SDL_AtomicSet(&m_LiveVideoKbps, qRound(videoMbps * 1000));
+    SDL_AtomicSet(&m_LiveRttMs, rttMs);
+}
+
+StreamMenu::LiveStats Session::getLiveStats()
+{
+    StreamMenu::LiveStats stats = {};
+    stats.width = m_StreamConfig.width;
+    stats.height = m_StreamConfig.height;
+    stats.fps = m_StreamConfig.fps;
+    stats.videoFormat = m_ActiveVideoFormat;
+    stats.configuredBitrateKbps = m_StreamConfig.bitrate;
+    stats.renderedFps = SDL_AtomicGet(&m_LiveRenderedFps) / 10.0;
+    stats.videoMbps = SDL_AtomicGet(&m_LiveVideoKbps) / 1000.0;
+    stats.rttMs = SDL_AtomicGet(&m_LiveRttMs);
+    stats.fullScreen = (SDL_GetWindowFlags(m_Window) & m_FullScreenFlag) != 0;
+    return stats;
 }
 
 void Session::closeStreamMenu()
@@ -1864,6 +1892,19 @@ bool Session::handleStreamMenuEvent(const SDL_Event& event)
                     m_StreamMenu.getVolume());
         SDL_AtomicSet(&m_AudioVolume, m_StreamMenu.getVolume());
         m_StreamMenu.refresh();
+        return consumed;
+
+    case StreamMenu::Action::ToggleFullscreen:
+        // Same as Ctrl+Alt+Shift+X, but the menu stays open
+        toggleFullscreen();
+        m_StreamMenu.setLiveStats(getLiveStats());
+        return consumed;
+
+    case StreamMenu::Action::ReleaseMouse:
+        // The mouse was released when the menu opened. Leave it that way, so the
+        // user can go back to the local desktop. Clicking the stream captures it again.
+        m_StreamMenuRestoreCapture = false;
+        closeStreamMenu();
         return consumed;
 
     case StreamMenu::Action::QuitStream:
@@ -2228,6 +2269,12 @@ void Session::exec()
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;
     for (;;) {
+        // Keep the stats in the stream menu header current
+        if (m_StreamMenu.isOpen() && SDL_TICKS_PASSED(SDL_GetTicks(), m_StreamMenuStatsTicks + 1000)) {
+            m_StreamMenu.setLiveStats(getLiveStats());
+            m_StreamMenuStatsTicks = SDL_GetTicks();
+        }
+
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,

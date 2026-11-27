@@ -34,6 +34,22 @@ public:
         SaveSettings,
         ToggleStatsOverlay,
         SetVolume,
+        ToggleFullscreen,
+        ReleaseMouse,
+    };
+
+    // Stream state shown in the header of the menu
+    struct LiveStats
+    {
+        int width;
+        int height;
+        int fps;
+        int videoFormat;
+        int configuredBitrateKbps;
+        double renderedFps;
+        double videoMbps;
+        int rttMs;
+        bool fullScreen;
     };
 
     struct StreamSettings
@@ -71,6 +87,13 @@ public:
     // Redraws the menu, for example after the window was resized
     void refresh();
 
+    // Updates the header and redraws the menu if it is open
+    void setLiveStats(const LiveStats& stats);
+
+    // Returns true for the shortcut that toggles the menu: Ctrl+Alt+Shift+O,
+    // or Option+Command+O on macOS
+    static bool isMenuShortcut(const SDL_Keysym& keysym);
+
     // Called after the selected settings were saved without reconnecting
     void setSavedSettings(const StreamSettings& saved);
 
@@ -94,6 +117,8 @@ private:
     enum MenuItem
     {
         ItemQuitStream,
+        ItemReleaseMouse,
+        ItemFullscreen,
         ItemStreamSettings,
         ItemVolume,
         ItemStatsOverlay,
@@ -139,6 +164,7 @@ private:
     struct Layout
     {
         QSize size;
+        QRect header;
         QRect tiles[ItemMax];
         QRect settingsPanel;
         QRect rows[RowMax];
@@ -174,6 +200,7 @@ private:
     QString acceptKeyName() const;
     QString backKeyName() const;
     QString hintText() const;
+    QString statusText() const;
 
     Overlay::OverlayManager& m_OverlayManager;
     SDL_Window* m_Window;
@@ -203,6 +230,7 @@ private:
     int m_StickDirection[2];
 
     Layout m_Layout;
+    LiveStats m_LiveStats;
 
     QHash<QString, QImage> m_IconCache;
     double m_IconCacheScale;

@@ -132,6 +132,9 @@ public:
 
     void openStreamMenu(bool fromGamepad);
 
+    // Called by the video decoder about once per second
+    void updateLiveVideoStats(double renderedFps, double videoMbps, int rttMs);
+
 signals:
     void stageStarting(QString stage);
 
@@ -185,6 +188,8 @@ private:
     StreamMenu::StreamSettings getCurrentStreamSettings();
 
     StreamMenu::StreamSettings getSavedStreamSettings();
+
+    StreamMenu::LiveStats getLiveStats();
 
     void applySettings(const StreamMenu::StreamSettings& settings);
 
@@ -305,6 +310,12 @@ private:
     Overlay::OverlayManager m_OverlayManager;
 
     StreamMenu m_StreamMenu;
+    Uint32 m_StreamMenuStatsTicks;
+
+    // Written by the decoder thread, in tenths of FPS, kbps and milliseconds
+    SDL_atomic_t m_LiveRenderedFps;
+    SDL_atomic_t m_LiveVideoKbps;
+    SDL_atomic_t m_LiveRttMs;
     bool m_StreamMenuRestoreCapture;
     StreamingPreferences* m_RestartPreferences;
 
